@@ -67,12 +67,26 @@ function Show-Preview($data) {
     $ui.Status.Text='Uncheck anything you want to keep. No changes made.'
     $ui.Note.Text='Removal is permanent. Settings and saved sign-ins may be cleared.'
     if($data.running) { $ui.Note.Text='Close Claude Desktop and Claude Code, then scan again.' }
-    if(!$data.items.Count) { $ui.Status.Text='No eligible cleanup actions found.' }
+    if(!$data.items.Count) {
+        $ui.Review.Visibility='Collapsed'
+        $ui.Report.Visibility='Visible'
+        $ui.Note.Text='No files were changed.'
+        if($data.warnings.Count){
+            $ui.Heading.Text='Scan needs review'
+            $ui.Status.Text='No confirmed removal actions. Check the warnings below.'
+            $ui.Report.Text=$data.warnings -join ([Environment]::NewLine*2)
+        }else{
+            $ui.Heading.Text='Nothing to remove'
+            $ui.Status.Text='Scan complete. No eligible cleanup actions found.'
+            $ui.Report.Text='No matching cleanup items were found in the scanned locations. DeClaude keeps shared storage when it contains no matching tracking keys. Your project files and history stay in place.'
+        }
+    }
     $ui.Indicators.Text=if($data.hits.Count){'Text matches: '+($data.hits -join ', ')+'. A match does not prove execution.'}else{'No readable tracking markers found in the inspected data.'}
     if($data.warnings.Count){
         $ui.Warnings.Content="View warnings ($($data.warnings.Count))"
         $ui.Warnings.Visibility='Visible'
     }
+    if($data.items.Count){ $ui.Report.Visibility='Collapsed' }
     $script:boxes=@(foreach($row in $data.items) {
         $box=New-Object Windows.Controls.CheckBox
         $box.Tag=$row.id
@@ -219,6 +233,10 @@ if($SmokeTest){
         if(!$script:pending.Wait(60000)){throw 'Preview timed out'}
         Read-Response
         if($script:phase -ne 'ready'){throw 'Preview failed'}
+        Show-Preview ([pscustomobject]@{items=@();hits=@();warnings=@();running=$false})
+        if($ui.Heading.Text -ne 'Nothing to remove' -or $ui.Clean.IsEnabled){throw 'Empty preview offered cleanup'}
+        Show-Preview ([pscustomobject]@{items=@();hits=@();warnings=@('Unreadable');running=$false})
+        if($ui.Heading.Text -ne 'Scan needs review' -or $ui.Clean.IsEnabled){throw 'Warning not visible'}
         if(!$script:boxes.Count){
             Show-Preview ([pscustomobject]@{items=@([pscustomobject]@{category='Cache';detail='Example';p='Example';id=0});hits=@();warnings=@();running=$false})
         }

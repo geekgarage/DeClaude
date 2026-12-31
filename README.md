@@ -73,7 +73,7 @@ Close Claude Desktop, Code terminals and editor sessions using Claude. Back up i
 .\DeClaude.ps1 -Apply
 ```
 
-Run the preview again to check leftovers. An intact LevelDB may still show an inspection action even after all matching keys are gone. Warnings require review. A failed operation returns an error and does not roll back earlier actions. Adding `-Yes` to `-Apply` skips the confirmation prompt.
+Run the preview again to check leftovers. DeClaude lists a tracking-key action only if the database contains matching live keys. A remaining Local Storage folder is expected. If a database cannot be checked, the scan displays a warning. Warnings require review. A failed operation returns an error and does not roll back earlier actions. Adding `-Yes` to `-Apply` skips the confirmation prompt.
 
 ## Nonstandard locations
 

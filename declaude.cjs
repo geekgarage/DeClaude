@@ -67,20 +67,54 @@ function guard(p, kind) {
   })
 }
 const tracking = /^(?:cai[_-])?(?:glistening[._ -]?summit|umber[._ -]?finch)(?:[._:-].*)?$|^_*(?:sift(?:[._:-].*)?|ssid)$/i
-function trackerKey(k) {
+function trackingFamily(k) {
   const split=k.indexOf(0)
   if (split<0 || !/^_https:\/\/(?:[\w-]+\.)*(?:claude\.ai|anthropic\.com)(?::443)?$/i.test(k.subarray(0,split).toString())) return false
   const body=k.subarray(split+1)
   const name=body[0]===0 ? body.subarray(1).toString('utf16le') : body.subarray(body[0]===1?1:0).toString()
-  return tracking.test(name)
+  if (!tracking.test(name)) return false
+  if (/umber/i.test(name)) return 'Umber Finch'
+  if (/glistening/i.test(name)) return 'Glistening Summit'
+  return 'Sift'
 }
-async function cleanDB(p) {
+function trackerKey(k) {return Boolean(trackingFamily(k))}
+
+// Opening LevelDB can rewrite its logs. Only open a disposable copy during scans.
+async function previewKeys(p) {
+  guard(p,'leveldb')
+  const files=()=>names(p).filter(n=>!['LOCK','LOG','LOG.old'].includes(n)).sort().map(n=>{
+    const f=join(p,n),s=fs.lstatSync(f)
+    if(!s.isFile()||s.nlink!==1) throw Error('Unexpected database file')
+    return [n,s.ino,s.size,s.mtimeMs]
+  })
+  const before=files()
+  if(!before.some(([n])=>n==='CURRENT')) throw Error('Missing LevelDB manifest pointer')
+  const temp=fs.mkdtempSync(join(require('node:os').tmpdir(),'declaude-preview-'))
+  try {
+    for(const [n] of before) fs.copyFileSync(join(p,n),join(temp,n),fs.constants.COPYFILE_EXCL)
+    if(JSON.stringify(before)!==JSON.stringify(files())) throw Error('Database changed during scan')
+    const manifest=fs.readFileSync(join(temp,'CURRENT'),'utf8').trim()
+    if(!/^MANIFEST-\d+$/.test(manifest)||!exists(join(temp,manifest))) throw Error('Invalid database manifest')
+    const db=new ClassicLevel(temp,{createIfMissing:false,keyEncoding:'buffer'})
+    try {
+      const keys=[]
+      for await(const k of db.keys()) if(trackerKey(k)) keys.push(k)
+      return keys
+    } finally {await db.close()}
+  } finally {fs.rmSync(temp,{recursive:true,force:true,maxRetries:3})}
+}
+function keyAction(keys) {
+  return 'Remove '+keys.length+' matching key'+(keys.length===1?'':'s')
+}
+async function cleanDB(p,expected) {
   guard(p,'leveldb')
   const open=()=>new ClassicLevel(p,{createIfMissing:false,keyEncoding:'buffer',valueEncoding:'buffer'})
   let db=open()
   try {
     const rows=await db.iterator().all()
     const drop=rows.filter(([k])=>trackerKey(k))
+    if(expected && (expected.length!==drop.length || drop.some(([k],i)=>!k.equals(expected[i]))))
+      throw Error('Matching keys changed. Scan again.')
     if (!drop.length) return 0
     const keep=rows.filter(([k])=>!trackerKey(k))
     await db.batch(drop.map(([key])=>({type:'del',key})),{sync:true})
@@ -95,7 +129,7 @@ async function cleanDB(p) {
 }
 const caches=strings('Cache|Code Cache|GPUCache|GPUPersistentCache|DawnGraphiteCache|DawnWebGPUCache|GrShaderCache|ShaderCache|Crashpad|Service Worker/CacheStorage|Service Worker/ScriptCache|Network|logs|sentry')
 const prefs=strings('claude_desktop_config.json|config.json|Preferences|Local State|ant-device-registry.json|ant-did|buddy-tokens.json|ccd-ids.json|fcache|DIPS|DIPS-journal|Cookies|Cookies-journal|last-good-load.json|window-state.json|launch-image-pages.json|artifact-apps-installed-win32.json|slate-mooring.json|ssh-remote-server-state.json|remote-control-state.json|ready-for-second-start|mark_lastQuitCleanup|mark_launch_in_progress|declarative_performance_observer.db|declarative_performance_observer.db-journal')
-function plan(env,inventory,options,identify) {
+async function plan(env,inventory,options,identify) {
   const list=new Map(), warnings=new Set(), candidates=new Set(), desktop=new Set()
   const u=env.USERPROFILE, local=env.LOCALAPPDATA, roaming=env.APPDATA
   const warn=e=>warnings.add(String(e.message||e))
@@ -145,7 +179,7 @@ function plan(env,inventory,options,identify) {
     for (const n of prefs) add(join(d,n),'desktop data')
     for (const n of names(d)) if (/^(?:umber[ _.-]?finch|glistening[ _.-]?summit|s-122\.js)(?:\.(?:dll|exe|node|bin|json|js))?$/i.test(n)) add(join(d,n),'indicator')
     const db=join(d,'Local Storage','leveldb')
-    if(exists(join(db,'CURRENT'))) add(db,'leveldb',true)
+    if(exists(db)) add(db,'leveldb',true)
     for (const folder of ['claude-code','claude-code-spare']) {
       const bin=join(d,folder)
       if (exists(bin)) attempt(()=>walk(bin,f=>{
@@ -240,6 +274,17 @@ function plan(env,inventory,options,identify) {
       else list.set(item.PackageFullName,{p:item.PackageFullName,kind:'MSIX',data})
     })
   }
+  for(const [id,item] of list) {
+    if(item.kind!=='leveldb') continue
+    try {
+      if(inventory.running) throw Error('Close Claude and scan again')
+      item.keys=await previewKeys(item.p)
+      if(!item.keys.length) list.delete(id)
+    } catch(e) {
+      list.delete(id)
+      warn('Could not inspect tracking keys in '+item.p+' - '+e.message)
+    }
+  }
   const items=[...list.values()]
   return {items:items.filter(i=>!items.some(j=>j.dir && j!==i && inside(i.p,j.p))),warnings:[...warnings]}
 }
@@ -285,8 +330,8 @@ async function apply(items,removePackage) {
         if(s.ino!==item.ino || s.isDirectory()!==dir || s.mtimeMs!==item.mtime || s.size!==item.size)
           throw Error('Changed since preview: '+p)
         if(kind==='leveldb') {
-          const count=await cleanDB(p)
-          console.log('Removed '+count+' tracking keys and checked other records: '+p)
+          const count=await cleanDB(p,item.keys)
+          console.log('Removed '+count+' tracking key'+(count===1?'':'s')+' and checked other records: '+p)
           continue
         }
         if(dir) fs.rmSync(p,{recursive:true})
@@ -319,11 +364,12 @@ function indicators(items) {
       }
     } finally {fs.closeSync(fd)}
   }
-  for(const {p,kind} of items) {
+  for(const {p,kind,keys} of items) {
     try {
       if(kind==='indicator'||kind==='Desktop bundle') inspect(p)
       if(kind==='desktop install') inspect(join(p,'resources','app.asar'))
-      if(kind==='leveldb' || (kind==='cache' && /^(Network|Cache|Code Cache)$/i.test(basename(p)))) walk(p,inspect)
+      if(kind==='leveldb') for(const k of keys) found.add(trackingFamily(k))
+      if(kind==='cache' && /^(Network|Cache|Code Cache)$/i.test(basename(p))) walk(p,inspect)
     } catch(e) {console.warn('Indicator scan incomplete: '+e.message)}
   }
   return [...found]
@@ -339,10 +385,10 @@ async function main() {
     if(!safe(d)||!fs.statSync(d).isDirectory()||dirname(d)===d) throw Error('Use an absolute local folder, not a drive root or link: '+d)
   }
   const inventory=win('inventory')
-  const result=plan(process.env,inventory,o,files=>win('identify',JSON.stringify(files))||[])
+  const result=await plan(process.env,inventory,o,files=>win('identify',JSON.stringify(files))||[])
   console.log('\nDeClaude | '+(o.apply?'REVIEW BEFORE REMOVAL':'READ-ONLY PREVIEW'))
-  for(const {p,kind,dest} of result.items) {
-    console.log('  '+(kind==='leveldb'?'inspect tracking keys only':kind)+'  '+p)
+  for(const {p,kind,dest,keys} of result.items) {
+    console.log('  '+(kind==='leveldb'?keyAction(keys):kind)+'  '+p)
     if(dest) console.log('  Preserve remaining Windows package data in '+dest)
   }
   const hits=indicators(result.items)
@@ -363,5 +409,5 @@ async function main() {
   console.log('Completed with '+errors+' errors. Review any skipped paths above.')
   if(errors) process.exitCode=1
 }
-module.exports={indicators,plan,apply,trackerKey,cleanDB,preservePackage,guard,win}
+module.exports={keyAction,indicators,plan,apply,trackerKey,cleanDB,preservePackage,guard,win}
 if(require.main===module) main().catch(e=>{console.error(e.message);process.exitCode=1})

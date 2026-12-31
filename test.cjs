@@ -24,12 +24,12 @@ test('preview, targeted settings and cache removal, preservation, repeat run',as
     put(join(desktop,'IndexedDB','untouched')),put(join(home,'.claude.json'),'{"projects":{"a":{"history":["keep"]}}}')]
   const remove=[put(join(home,'.claude','settings.json')),put(join(desktop,'ant-did')),put(join(desktop,'Network','Cookies')),
     put(join(desktop,'Cache','s-122.js')),put(join(desktop,'umber-finch.node')),put(join(home,'.local','bin','claude.exe'),'fake code')]
-  const result=scan()
+  const result=await scan()
   assert.ok(remove.every(fs.existsSync))
   assert.equal(await apply(result.items),0)
   assert.ok(remove.every(f=>!fs.existsSync(f)))
   assert.ok(keep.every(fs.existsSync))
-  assert.equal(scan().items.length,0)
+  assert.equal((await scan()).items.length,0)
 })
 test('custom paths, registry, PATH, unknown binaries, npm and project boundaries',async t=>{
   const {root,put,inventory,env,options,scan}=fixture(t)
@@ -47,7 +47,7 @@ test('custom paths, registry, PATH, unknown binaries, npm and project boundaries
     ...[inventory.roots[0],env.PATH,join(options.scan[0],'a','b')].map(d=>put(join(d,'claude.exe'),'fake code'))]
   const keep=[put(join(options.scan[0],'random','claude.exe')),put(join(options.scan[0],'repo','.git','config')),
     put(join(options.scan[0],'repo','claude.exe'),'fake code'),put(join(options.scan[0],'repo','.claude','settings.json'))]
-  assert.equal(await apply(scan().items),0)
+  assert.equal(await apply((await scan()).items),0)
   assert.ok(keep.every(fs.existsSync))
   assert.ok(del.every(f=>!fs.existsSync(f)))
 })
@@ -58,7 +58,7 @@ test('nested source, directory junction and changed targets are protected',async
   const outside=put(join(root,'outside','files'))
   fs.symlinkSync(dirname(outside),join(desktop,'Network'),'junction')
   const settings=put(join(desktop,'config.json'))
-  const result=scan()
+  const result=await scan()
   assert.ok(result.warnings.length>=2)
   fs.appendFileSync(settings,'changed')
   assert.equal(await apply(result.items),1)
@@ -66,7 +66,7 @@ test('nested source, directory junction and changed targets are protected',async
 })
 test('real LevelDB with mixed origins, binary values, and similar names',async t=>{
   const {desktop,put,scan}=fixture(t)
-  put(join(desktop,'ant-did'))
+  fs.mkdirSync(join(desktop,'claude-code-sessions'),{recursive:true})
   const p=join(desktop,'Local Storage','leveldb')
   fs.mkdirSync(p,{recursive:true})
   const open=()=>new ClassicLevel(p,{keyEncoding:'buffer',valueEncoding:'buffer'})
@@ -76,7 +76,16 @@ test('real LevelDB with mixed origins, binary values, and similar names',async t
   for(const k of [...keep,...drop]) await db.put(k,Buffer.from([1,0,254]))
   await db.close()
   assert.ok(drop.every(trackerKey))
-  assert.equal(await apply(scan().items),0)
+  const snapshot=()=>fs.readdirSync(p).map(n=>[n,fs.readFileSync(join(p,n))])
+  const before=snapshot()
+  const preview=await scan()
+  assert.deepEqual(snapshot(),before)
+  assert.equal(preview.items.length,1)
+  assert.equal(preview.items[0].keys.length,3)
+  assert.deepEqual(require('./declaude.cjs').indicators(preview.items).sort(),['Glistening Summit','Sift','Umber Finch'])
+  assert.equal(await apply(preview.items),0)
+  assert.deepEqual(await scan(),{items:[],warnings:[]})
+  assert.deepEqual(await scan(),{items:[],warnings:[]})
   const check=open()
   assert.equal((await check.iterator().all()).length,keep.length)
   for(const k of keep) assert.deepEqual(await check.get(k),Buffer.from([1,0,254]))
@@ -86,7 +95,7 @@ test('MSIX data copied before mocked uninstall',async t=>{
   const {inventory,local,put,scan}=fixture(t)
   inventory.packages.push({PackageFullName:'Claude_test',InstallLocation:''})
   put(join(local,'Packages','Claude_pzs8sxrjxfjjc','LocalState','history.jsonl'))
-  const {items}=scan()
+  const {items}=await scan()
   let called=false
   assert.equal(await apply(items,name=>{
     assert.equal(name,'Claude_test')
@@ -98,17 +107,17 @@ test('MSIX data copied before mocked uninstall',async t=>{
 test('Windows metadata rejects an unrelated real executable',{skip:process.platform!=='win32'},()=>{
   assert.deepEqual(win('identify',JSON.stringify([process.execPath])),[])
 })
-test('cache signatures crossing block boundaries and unrelated projects',t=>{
+test('cache signatures crossing block boundaries and unrelated projects',async t=>{
   const {desktop,put,scan,home}=fixture(t)
   put(join(desktop,'ant-did'))
   put(join(desktop,'Cache','sqldb2'),'x'.repeat(512*1024-5)+'S-122.js cai_glistening_summit.next')
   put(join(home,'projects','notes.txt'),'umber-finch')
   const {indicators}=require('./declaude.cjs')
-  assert.deepEqual(indicators(scan().items).sort(),['Glistening Summit','Sift'])
+  assert.deepEqual(indicators((await scan()).items).sort(),['Glistening Summit','Sift'])
   put(join(desktop,'Cache','data_1'),'umber_finch')
-  assert.equal(indicators(scan().items).length,3)
+  assert.equal(indicators((await scan()).items).length,3)
 })
-test('nested manifest and project source under custom scan root are retained',t=>{
+test('nested manifest and project source under custom scan root are retained',async t=>{
   const {options,root,put,scan}=fixture(t)
   options.scan=[join(root,'apps')]
   put(join(root,'apps','a','package.json'),'{}')
@@ -117,7 +126,7 @@ test('nested manifest and project source under custom scan root are retained',t=
   put(join(root,'apps','a','config.json'))
   put(join(root,'apps','a','Cache','index.js'))
   put(join(root,'apps','a','node_modules','@anthropic-ai','claude-code','package.json'),'{"name":"@anthropic-ai/claude-code"}')
-  assert.equal(scan().items.length,0)
+  assert.equal((await scan()).items.length,0)
 })
 test('desktop cleanup accepts only reviewed IDs and preserves plan order',()=>{
   const {select}=require('./desktop.cjs')
@@ -125,4 +134,14 @@ test('desktop cleanup accepts only reviewed IDs and preserves plan order',()=>{
   for(const ids of [[3],[-1],[0,0],['0'],[],[1.2],null]) assert.throws(()=>select(rows,{ids,confirm:'REMOVE'}))
   assert.throws(()=>select(rows,{ids:[1]}))
   assert.deepEqual(select(rows,{ids:[2,0],confirm:'REMOVE'}),[rows[0],rows[2]])
+})
+
+test('unreadable LevelDB warns without offering deletion',async t=>{
+  const {desktop,put,scan}=fixture(t)
+  fs.mkdirSync(join(desktop,'claude-code-sessions'),{recursive:true})
+  const p=put(join(desktop,'Local Storage','leveldb','CURRENT'),'broken')
+  const result=await scan()
+  assert.equal(result.items.length,0)
+  assert.match(result.warnings[0],/Could not inspect tracking keys/)
+  assert.equal(fs.readFileSync(p,'utf8'),'broken')
 })

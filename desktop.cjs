@@ -1,5 +1,5 @@
 'use strict'
-const {plan,apply,win,indicators}=require('./declaude.cjs')
+const {keyAction,plan,apply,win,indicators}=require('./declaude.cjs')
 const fs=require('node:fs')
 const path=require('node:path')
 const readline=require('node:readline')
@@ -33,10 +33,10 @@ async function run(){
         options[type].push(p)
       }
       const inv=win('inventory')
-      preview=plan(process.env,inv,options,files=>win('identify',JSON.stringify(files))||[])
+      preview=await plan(process.env,inv,options,files=>win('identify',JSON.stringify(files))||[])
       const hits=indicators(preview.items)
-      send({state:'ready',items:preview.items.map(({kind,p,dest},id)=>({id,p,category:groups[kind]||kind,
-        detail:kind==='leveldb'?'Inspect and remove matching keys only':dest?'Backup before uninstall to '+dest:kind==='MSIX'?'Uninstall current user package':'Remove '+kind})),
+      send({state:'ready',items:preview.items.map(({kind,p,dest,keys},id)=>({id,p,category:groups[kind]||kind,
+        detail:kind==='leveldb'?keyAction(keys):dest?'Backup before uninstall to '+dest:kind==='MSIX'?'Uninstall current user package':'Remove '+kind})),
         hits,warnings:[...preview.warnings,...log],running:!!inv.running})
       log.length=0
     }else{

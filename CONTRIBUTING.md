@@ -16,7 +16,7 @@ Review dependency changes before updating scripts/licenses.json. Check the packa
 
 ## SignPath onboarding
 
-Use [SignPath Foundation's application](https://signpath.org/apply) with the public repository, current unsigned Windows release, [Code signing policy](CODE_SIGNING.md) and [Privacy policy](PRIVACY.md). Explain that DeClaude identifies and removes local Claude installations and recognized tracking artifacts with user confirmation. It does not probe for exploitable vulnerabilities. Include genuine external adoption evidence if available. Confirm that all maintainers have MFA enabled and that the Foundation accepts the documented single-maintainer review model.
+We submitted the DeClaude application and are awaiting SignPath approval. Keep signing disabled until approval and configuration are complete. See the [code signing policy](CODE_SIGNING.md) and [privacy policy](PRIVACY.md).
 
 The release job compiles the x64 launcher from launcher/DeClaude.cs with the Windows .NET Framework 4.x C# compiler. No signing certificate is required for local builds. The unsigned launcher is a separate GitHub Actions artifact. The runtime, dependencies and PowerShell scripts are never submitted for signing.
 

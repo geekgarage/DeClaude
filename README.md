@@ -6,6 +6,8 @@
 
 DeClaude is a Windows utility for removing Claude Desktop and Claude Code from the current user's environment. **Running it without flags only previews the cleanup.** It does not need an Anthropic account or upload scan results.
 
+**Awaiting SignPath approval.** We submitted the DeClaude application to the [SignPath Foundation](https://signpath.org/). The current Windows launcher remains **unsigned**. See our [code signing policy](CODE_SIGNING.md).
+
 ## Tracking removal
 
 **DeClaude removes recognized local traces of Umber Finch, Sift, and Glistening Summit** when you select the relevant cleanup actions and confirm removal.
@@ -29,7 +31,7 @@ Download **DeClaude-Windows-x64.zip** from [Releases](https://github.com/geekgar
 
 ![DeClaude Windows interface](docs/desktop.png)
 
-The launcher is unsigned. SignPath signing is not enabled. If Windows policy blocks downloaded scripts, do not disable it. Review the source and use an approved installation method. For troubleshooting, run Windows PowerShell in the extracted folder and enter `.\Desktop.ps1` to see startup errors.
+If Windows policy blocks downloaded scripts, do not disable it. Review the source and use an approved installation method. For troubleshooting, run Windows PowerShell in the extracted folder and enter `.\Desktop.ps1` to see startup errors.
 
 To uninstall DeClaude, close the app and delete its extracted folder and ZIP. Keep any separate DeClaude-preserved backups until you have checked their contents.
 

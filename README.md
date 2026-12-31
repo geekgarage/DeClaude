@@ -2,7 +2,7 @@
 
 [![Windows tests](https://github.com/geekgarage/DeClaude/actions/workflows/windows.yml/badge.svg)](https://github.com/geekgarage/DeClaude/actions/workflows/windows.yml)
 
-[Download Windows app](https://github.com/geekgarage/DeClaude/releases/latest/download/DeClaude-Windows-x64.zip) · [Source ZIP](https://github.com/geekgarage/DeClaude/archive/refs/heads/main.zip) · [Contributing](CONTRIBUTING.md)
+[Download Windows app](https://github.com/geekgarage/DeClaude/releases/latest/download/DeClaude-Windows-x64.zip) · [Source ZIP](https://github.com/geekgarage/DeClaude/archive/refs/heads/main.zip) · [Contributing](CONTRIBUTING.md) · [Sponsor my projects](#sponsor-my-projects)
 
 DeClaude is a Windows utility for removing Claude Desktop and Claude Code from the current user's environment. **Running it without flags only previews the cleanup.** It does not need an Anthropic account or upload scan results.
 
@@ -40,6 +40,15 @@ These screenshots use sample paths and results. Click any image for a larger vie
 | [![Confirmation dialog listing the four selected actions](docs/confirmation.png)](docs/confirmation.png) | [![Example report showing four completed actions and zero errors](docs/report.png)](docs/report.png) |
 
 Windows localizes the confirmation buttons. In this example, **Ja** means Yes and **Nej** means No.
+
+## Sponsor my projects
+
+If DeClaude helped you, you can support my work on DeClaude, [DualMesh](https://github.com/geekgarage/dualmesh), and my other open-source projects.
+
+[![GitHub Sponsors](https://img.shields.io/badge/GitHub_Sponsors-24292F?style=for-the-badge&logo=githubsponsors&logoColor=EA4AAA)](https://github.com/sponsors/geekgarage)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-007F92?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/A7A32BIJ9D)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy_Me_a_Coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/geekgarage)
+[![Amazon gift list](https://img.shields.io/badge/Amazon_Gift_List-FF9900?style=for-the-badge)](https://www.amazon.de/registries/gl/guest-view/3R5NJ3G9ZLPTL)
 
 ## Source setup and command line
 

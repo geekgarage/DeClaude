@@ -1,0 +1,64 @@
+name: Portable Windows release
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Build and verify all license notices
+        run: python scripts/release.py
+      - name: Check that missing notices block publication
+        run: python scripts/test_release.py
+      - name: Test the packaged app
+        run: |
+          Expand-Archive dist/DeClaude-Windows-x64.zip -DestinationPath unpacked
+          Set-Location unpacked/DeClaude
+          .\runtime\node.exe --test test.cjs
+          if ($LASTEXITCODE) { exit 1 }
+          powershell.exe -STA -NoProfile -File .\Desktop.ps1 -SmokeTest
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-release
+          path: |
+            dist/DeClaude-Windows-x64.zip
+            LICENSE
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-release
+      - name: Publish the tested archive and standalone license
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          zip=dist/DeClaude-Windows-x64.zip
+          test -s LICENSE
+          test -s "$zip"
+          hash=$(sha256sum "$zip" | cut -d ' ' -f1)
+          gh release create "$GITHUB_REF_NAME" "$zip" LICENSE --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "DeClaude $GITHUB_REF_NAME for Windows" --notes "Extract the Windows ZIP and run Start DeClaude.cmd. Includes DeClaude's MIT license and third-party notices. ZIP SHA-256: $hash"

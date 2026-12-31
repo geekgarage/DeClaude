@@ -5,3 +5,11 @@ Run the tests on Windows with Node.js 22.13 or newer. Install dependencies with 
 Use disposable test folders for removal tests. Keep live package removal mocked. When adding a cleanup target, include a positive test and a preservation test for nearby user files. Keep the default preview read-only.
 
 Report the Windows version, Node.js version, installation method, expected behavior and actual behavior. Redact usernames and local paths. Never attach credentials, raw databases, transcripts or unfiltered logs.
+
+## Windows releases
+
+Push a version tag such as `v1.2.0` on a reviewed commit to publish a release. Pull requests, pushes to main and manual runs only build and test. Use the workflow's verified archive for any manual release. GitHub's automatic source archives do not include the portable runtime.
+
+For a local Windows build with Python 3.11+ and npm, run `python scripts/release.py`. To check the finished archive independently, run `python scripts/release.py --verify dist/DeClaude-Windows-x64.zip`. The app license belongs at the ZIP root inside DeClaude, the Node.js license under runtime, and dependency notices alongside their packages. Keep LevelDB and Snappy notices under classic-level.
+
+Review dependency changes before updating scripts/licenses.json. Check the package sources and bundled native code for new terms, attribution and notice requirements. Retain all required notices. Hash their bytes with SHA-256 after converting CRLF to LF. The dependency fingerprint covers the lockfile packages object without its root entry, serialized by Python json.dumps with sort_keys=True. For Node.js updates verify the Windows x64 archive against the official Node.js release checksums and review its LICENSE before changing the version and hashes. Never refresh hashes solely to pass CI.

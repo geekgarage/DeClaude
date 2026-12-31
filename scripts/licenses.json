@@ -1,0 +1,23 @@
+{
+  "node": "26.13.1",
+  "runtime_sha256": "e2edda75bfb089654705cf65a13b58933bfd5f57148e8ebda916f58a2474f1f7",
+  "dependencies_sha256": "c7582110845e8cc424bc75331bceb2a6a3ca09c844a01f1e7e3bb648e357b0b3",
+  "notices": {
+    "LICENSE": "fff1edccd80e1fa71e59097cba4fedc2967c7209dfd5ff2b376c7eee16124e98",
+    "node_modules/abstract-level/LICENSE": "138695b014f29b8f907b154feee0fda80545eb8fe7907d92b80db3f3271e21a3",
+    "node_modules/base64-js/LICENSE": "5b37224c080cdcc97c871ada971c224e9926370fe74f11b539aa1cf9f3b1aca1",
+    "node_modules/buffer/LICENSE": "06bafa45fdad2579ba0e43b0c9b2c6290287c99c4203c300254a462b38a307f6",
+    "node_modules/classic-level/LICENSE": "a0fd2d94fa13eafb39be57f69732b3ffa5cdd676e99ad854d3117a79961bfe9a",
+    "node_modules/classic-level/deps/leveldb/leveldb-1.20/LICENSE": "ccc19f1da0798ed666609b65a5b44dd8b3abe6fc08b9c0592eb76e82e174db19",
+    "node_modules/classic-level/deps/snappy/snappy/COPYING": "55172044f7e241207117448a4d9d6ba1d0925c8ad66b5d4c08c70adfa9cc3de6",
+    "node_modules/ieee754/LICENSE": "18d45466ba3253deae04667e267a91ea8de8548f18c1125264d1c9db28194cc1",
+    "node_modules/is-buffer/LICENSE": "c7cc929b57080f4b9d0c6cf57669f0463fc5b39906344dfc8d3bc43426b30eac",
+    "node_modules/level-supports/LICENSE": "1ce1a8b4e4635a5094bab17856d4c3f149242c1c03d0726bf7123c8a220a7761",
+    "node_modules/level-transcoder/LICENSE": "d115d59e1e71a0baa759626119e614fc56ce3ec6759e773b5c7bd0dd69bf028c",
+    "node_modules/maybe-combine-errors/LICENSE.md": "fee03cea50be90ba97e8a5531632b301d557356ab00a3ac36d04ff7f7db8f19a",
+    "node_modules/module-error/LICENSE": "799c8f7c27ed59e58938c1d641d8a51189eae79bca7edb8d9f31ff26a23f97f8",
+    "node_modules/napi-macros/LICENSE": "2281f2db407bdbb54f069eec38128b2dee2c0c952f52b786ef1faecb81767b3c",
+    "node_modules/node-gyp-build/LICENSE": "7b3638496004b2daed183a91c4ba45d3ef6331db6c9d0eb1dd882a505630c172",
+    "runtime/LICENSE": "8e603aa87c70d36e497004f0dec63111511cb61b7d65ace12e10ea791599286c"
+  }
+}

@@ -103,3 +103,7 @@ npm.cmd test
 Tests use temporary directories, synthetic installation data and a real disposable LevelDB. Windows package removal is mocked. The tests never uninstall a real package. The launcher passes options to declaude.cjs. windows.ps1 provides Windows inventory, executable identification and package removal. The lockfile pins dependency versions.
 
 Related documentation includes [Claude Code setup and uninstall](https://code.claude.com/docs/en/setup) and [Microsoft's Windows package removal reference](https://learn.microsoft.com/powershell/module/appx/remove-appxpackage).
+
+## License
+
+DeClaude is available under the [MIT License](LICENSE). Copyright (c) 2026 GeekGarage.dk. Bundled third-party components retain their own licenses.

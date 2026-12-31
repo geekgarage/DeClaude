@@ -151,7 +151,7 @@ jobs:
 
           DeClaude removes selected local Claude Desktop and Claude Code components, including recognized traces of Umber Finch, Sift and Glistening Summit. Review the selected paths before confirming permanent removal. To uninstall DeClaude, close it and delete its folder.
 
-          **Signing status** — $status
+          **Signing status** - $status
 
           [Code signing policy]($base/CODE_SIGNING.md) · [Privacy policy]($base/PRIVACY.md)
 

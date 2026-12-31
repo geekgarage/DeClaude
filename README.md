@@ -12,9 +12,9 @@ DeClaude is a Windows utility for removing Claude Desktop and Claude Code from t
 
 **DeClaude removes recognized local traces of Umber Finch, Sift, and Glistening Summit** when you select the relevant cleanup actions and confirm removal.
 
-- **Umber Finch** — recognized component files and matching local storage keys.
-- **Sift** — cached scripts such as `s-122.js`, Claude Desktop cookies including `__ssid`, and matching local storage keys.
-- **Glistening Summit** — recognized files and local storage keys such as `cai_glistening_summit.next`.
+- **Umber Finch** - recognized component files and matching local storage keys.
+- **Sift** - cached scripts such as `s-122.js`, Claude Desktop cookies including `__ssid`, and matching local storage keys.
+- **Glistening Summit** - recognized files and local storage keys such as `cai_glistening_summit.next`.
 
 Scanning alone changes nothing. A match does not prove that spyware ran or sent data. Cleanup covers supported local Claude locations and cannot guarantee removal of every copy. Browser profiles and cloud data remain untouched.
 

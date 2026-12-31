@@ -19,6 +19,18 @@ Download **DeClaude-Windows-x64.zip** from [Releases](https://github.com/geekgar
 
 The launcher is unsigned. If Windows policy blocks downloaded scripts, do not disable it. Review the source and use an approved installation method. For troubleshooting, run Windows PowerShell in the extracted folder and enter `.\Desktop.ps1` to see startup errors.
 
+## Screenshots
+
+These screenshots use sample paths and results. Click any image for a larger view.
+
+| 1. Start a read-only scan | 2. Choose what to remove |
+| --- | --- |
+| [![Home screen with Scan this PC and Add folder](docs/desktop.png)](docs/desktop.png) | [![Four actions selected with Code settings unchecked](docs/results.png)](docs/results.png) |
+| **3. Confirm permanent removal** | **4. Check the cleanup report** |
+| [![Confirmation dialog listing the four selected actions](docs/confirmation.png)](docs/confirmation.png) | [![Example report showing four completed actions and zero errors](docs/report.png)](docs/report.png) |
+
+Windows localizes the confirmation buttons. In this example, **Ja** means Yes and **Nej** means No.
+
 ## Source setup and command line
 
 Use Windows 10 or 11, PowerShell, and Node.js 22.13 or newer with npm. Windows x64 is the tested platform. Extract the entire ZIP into its own directory. Open PowerShell in the folder containing DeClaude.ps1 and run these commands.

@@ -2,7 +2,7 @@
 
 [![Windows tests](https://github.com/geekgarage/DeClaude/actions/workflows/windows.yml/badge.svg)](https://github.com/geekgarage/DeClaude/actions/workflows/windows.yml)
 
-[Download Windows app](https://github.com/geekgarage/DeClaude/releases/latest/download/DeClaude-Windows-x64.zip) � [Source ZIP](https://github.com/geekgarage/DeClaude/archive/refs/heads/main.zip) · [Contributing](CONTRIBUTING.md)
+[Download Windows app](https://github.com/geekgarage/DeClaude/releases/latest/download/DeClaude-Windows-x64.zip) · [Source ZIP](https://github.com/geekgarage/DeClaude/archive/refs/heads/main.zip) · [Contributing](CONTRIBUTING.md)
 
 DeClaude is a Windows utility for removing Claude Desktop and Claude Code from the current user's environment. **Running it without flags only previews the cleanup.** It does not need an Anthropic account or upload scan results.
 

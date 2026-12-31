@@ -258,3 +258,35 @@ test('standalone config removal skips a Markdown project and explicit exclusions
   assert.equal(await apply(preview.items),0)
   assert.ok([a,b,c].every(fs.existsSync))
 })
+
+test('empty scratch folders and explicitly requested Git metadata only',async t=>{
+  const {desktop,options,scan,put,home}=fixture(t)
+  const repo=put(join(home,'source','.git','HEAD'),'ref: refs/heads/main')
+  const shadow=join(desktop,'git-shadow')
+  const scratch=join(desktop,'scratch-workspaces')
+  fs.mkdirSync(join(scratch,'01234567-aaaa-aaaa-aaaa-0123456789ab'),{recursive:true})
+  const pointer=put(join(shadow,'a'.repeat(64),'shadow-of'),dirname(repo))
+  options.full=true
+  assert.deepEqual((await scan()).items.map(i=>i.kind),['Empty scratch folders'])
+  options.gitShadow=true
+  const items=(await scan()).items
+  assert.equal(items.length,2)
+  assert.equal(await apply(items),0)
+  assert.ok(fs.existsSync(repo)&&!fs.existsSync(pointer)&&!fs.existsSync(scratch))
+})
+test('new scratch files, unknown Git objects and modified metadata are preserved',async t=>{
+  const {desktop,options,scan,put}=fixture(t)
+  options.full=options.gitShadow=true
+  const base=join(desktop,'git-shadow','b'.repeat(64))
+  const config=put(join(base,'config'))
+  const scratch=join(desktop,'scratch-workspaces')
+  fs.mkdirSync(scratch)
+  const items=(await scan()).items
+  assert.equal(items.length,2)
+  put(config,'edit')
+  const note=put(join(scratch,'notes.md'))
+  assert.equal(await apply(items),2)
+  const object=put(join(base,'objects','data'))
+  assert.equal((await scan()).items.length,0)
+  for(const f of [note,config,object]) assert.ok(fs.existsSync(f))
+})

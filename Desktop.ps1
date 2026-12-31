@@ -56,7 +56,7 @@ function Reset-View {
 function Update-Selection {
     $n=@($script:boxes | Where-Object IsChecked).Count
     $ui.Count.Text="$n of $($script:boxes.Count) actions selected"
-    $ui.Toggle.Content=if($n){'Clear selection'}else{'Select all'}
+    $ui.Toggle.Content=if($n){'Clear selection'}elseif(@($script:response.items | Where-Object category -eq 'Git shadow metadata').Count){'Select defaults'}else{'Select all'}
     $ui.Clean.IsEnabled=($script:phase -eq 'ready' -and (($n -gt 0 -and !$script:response.running) -or $script:response.blockers.Count -gt 0))
 }
 function Show-Preview($data) {
@@ -105,7 +105,7 @@ function Show-Preview($data) {
         $box.Margin='4,6,6,6'
         $box.HorizontalContentAlignment='Stretch'
         $box.VerticalContentAlignment='Top'
-        $box.IsChecked=$true
+        $box.IsChecked=($row.category -ne 'Git shadow metadata')
         $panel=New-Object Windows.Controls.StackPanel
         $panel.Margin='7,0,0,0'
         $title=New-Object Windows.Controls.TextBlock
@@ -178,8 +178,8 @@ function Read-Response {
 $timer.Add_Tick({try{Read-Response}catch{Show-Report 'Unable to finish' 'Review the message below.' $_.Exception.Message}})
 $ui.Scan.Add_Click({try{Start-Preview}catch{Show-Report 'Scan unavailable' 'Review the message below.' $_.Exception.Message}})
 $ui.Toggle.Add_Click({
-    $value=$ui.Toggle.Content -eq 'Select all'
-    foreach($box in $script:boxes){$box.IsChecked=$value}
+    $value=$ui.Toggle.Content -ne 'Clear selection'
+    foreach($box in $script:boxes){ $box.IsChecked=($value -and $script:response.items[$box.Tag].category -ne 'Git shadow metadata') }
     Update-Selection
 })
 $ui.Full.Add_Click({Reset-View})
@@ -269,6 +269,13 @@ if($SmokeTest){
         }
         $ui.Toggle.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)))
         if($ui.Clean.IsEnabled){throw 'Empty selection enabled cleanup'}
+        Show-Preview ([pscustomobject]@{items=@(
+            [pscustomobject]@{category='Git shadow metadata';detail='Review';p='Example';id=0}
+            [pscustomobject]@{category='Empty scratch folders';detail='Empty';p='Example';id=1}
+        );hits=@();warnings=@();running=$false})
+        if($script:boxes[0].IsChecked -or !$script:boxes[1].IsChecked){throw 'Unsafe defaults'}
+        foreach($click in 1,2){$ui.Toggle.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)))}
+        if($script:boxes[0].IsChecked -or !$script:boxes[1].IsChecked -or $script:boxes[1].Tag -ne 1){throw 'Unexpected selection'}
         Write-Output 'GUI preview and selection passed'
     }finally{Stop-Preview}
 }else{[void]$window.ShowDialog()}

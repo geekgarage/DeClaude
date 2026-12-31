@@ -128,12 +128,36 @@ function projectReferences(env,options,warn) {
   }
   return [...retained]
 }
+// Snapshot only generated metadata. Never resolve a path read from a shadow file.
+function workspaceSnapshot(p,kind){
+  const shadow=kind==='Git shadow metadata'
+  const entries=[]
+  const reject=f=>{throw Error('Preserved unrecognized workspace content: '+f)}
+  if(basename(p)!==(shadow?'git-shadow':'scratch-workspaces')) reject(p)
+  walk(p,(f,st)=>{
+    const rel=path.relative(p,f).split(path.sep).join('/')
+    if(!shadow || st.nlink!==1 || st.size>65536 ||
+       !/^(?:cli-temp-roots\.json(?:\.dirty\.copy\.[a-f0-9]{16})?|user-values-[a-f0-9]{12}\/[a-f0-9]{32}|[a-f0-9]{64}(?:-gitconfig|\/(?:config|shadow-of|info\/(?:attributes|exclude))|-gitdir\/(?:HEAD|commondir|shadow-of)))$/.test(rel)) reject(f)
+    const data=fs.readFileSync(f)
+    if(rel.startsWith('user-values-') && !data.toString().startsWith('# Written by Claude Desktop from your git settings')) reject(f)
+    entries.push({f,hash:require('node:crypto').createHash('sha256').update(data).digest('hex')})
+  },d=>{
+    const rel=path.relative(p,d).split(path.sep).join('/')
+    if(rel && !(shadow
+      ? /^(?:fill|scratch|user-values-[a-f0-9]{12}|[a-f0-9]{64}(?:-gitdir)?(?:\/(?:info|refs))?)$/.test(rel)
+      : /^(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\/?){1,2}(?:scratch-\d{4}-\d\d-\d\d-[a-f0-9]+)?$/.test(rel))) reject(d)
+    entries.push({f:d})
+    return true
+  })
+  return entries
+}
 function guard(p, kind) {
   if (!safe(p) || dirname(p)===p || inside(__dirname,p)) throw Error('Unsafe path: '+p)
   if (!fs.statSync(p).isDirectory()) {
     if (fs.statSync(p).nlink>1 && kind!=='binary') throw Error('Shared file: '+p)
     return
   }
+  if(kind==='Git shadow metadata'||kind==='Empty scratch folders') return workspaceSnapshot(p,kind)
   if(kind==='Code profile'||kind==='Claude tools'||kind==='App data') return fullGuard(p,kind)
   if(kind==='Local Storage') kind='leveldb'
   const install = kind==='npm' || kind==='desktop install'
@@ -242,9 +266,9 @@ async function plan(env,inventory,options,identify) {
       if(protectedTarget(p)) return
       if (roots.some(r=>inside(r,p)) || packageRoots.some(r=>inside(p,r))) return
       if (fs.lstatSync(p).isDirectory()!==dir) throw Error('Unexpected type: '+p)
-      guard(p,kind)
+      const snapshot=guard(p,kind)
       const s=fs.statSync(p)
-      list.set(norm(p),{p,kind,dir,ino:s.ino,size:s.size,mtime:s.mtimeMs})
+      list.set(norm(p),{p,kind,dir,snapshot,ino:s.ino,size:s.size,mtime:s.mtimeMs})
     })
   }
   function codeProfile(d) {
@@ -300,6 +324,10 @@ async function plan(env,inventory,options,identify) {
       for(const n of names(d)){
         const f=join(d,n)
         if(/^Local Storage$/i.test(n)) continue
+        if(norm(d)===norm(join(local,'Claude-Data','claude_pzs8sxrjxfjjc'))){
+          if(n==='scratch-workspaces'){add(f,'Empty scratch folders',true);continue}
+          if(n==='git-shadow' && options.gitShadow){add(f,'Git shadow metadata',true);continue}
+        }
         if(/^(git-shadow|scratch-workspaces|git-worktrees|projects?|worktrees|workspaces?|\.claude|\.git)$/i.test(n)){
           warn('Preserved workspace: '+f);continue
         }
@@ -531,7 +559,7 @@ async function apply(items,removePackage) {
         preservePackage(item.data,item.dest)
         removePackage(p)
       } else {
-        guard(p,kind)
+        const snapshot=guard(p,kind)
         const s=fs.statSync(p)
         if(s.ino!==item.ino || s.isDirectory()!==dir || s.mtimeMs!==item.mtime || s.size!==item.size)
           throw Error('Changed since preview: '+p)
@@ -547,7 +575,17 @@ async function apply(items,removePackage) {
           console.log('Removed '+count+' tracking key'+(count===1?'':'s')+' and checked other records: '+p)
           continue
         }
-        if(kind==='Empty app folder') fs.rmdirSync(p)
+        if(kind==='Git shadow metadata'||kind==='Empty scratch folders'){
+          if(!Array.isArray(snapshot)||JSON.stringify(snapshot)!==JSON.stringify(item.snapshot))
+            throw Error('Workspace changed since preview')
+          // Nonrecursive removal leaves any newly created content intact.
+          for(const {f,hash} of snapshot.reverse()){
+            if(!safe(f)||!inside(f,p)) throw Error('Workspace path changed')
+            if(hash) fs.unlinkSync(f)
+            else fs.rmdirSync(f)
+          }
+        }
+        else if(kind==='Empty app folder') fs.rmdirSync(p)
         else if(dir) fs.rmSync(p,{recursive:true})
         else fs.unlinkSync(p)
         if(exists(p)) throw Error('Removal failed: '+p)
@@ -592,7 +630,7 @@ function indicators(items) {
 async function main() {
   if(process.platform!=='win32') throw Error('This edition supports Windows only.')
   const {values:o}=parseArgs({options:{
-    full:{type:'boolean'},database:{type:'boolean'},stopClaude:{type:'boolean'},
+    gitShadow:{type:'boolean'},full:{type:'boolean'},database:{type:'boolean'},stopClaude:{type:'boolean'},
     protect:{type:'string',multiple:true,default:[]},scan:{type:'string',multiple:true,default:[]},desktop:{type:'string',multiple:true,default:[]},
     config:{type:'string',multiple:true,default:[]},apply:{type:'boolean'},yes:{type:'boolean'}
   }})

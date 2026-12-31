@@ -40,7 +40,7 @@ To uninstall DeClaude, close the app and delete its extracted folder and ZIP. Ke
 Both extra options start unchecked. Changing either option clears the preview. Scan again before confirming.
 
 - **Full cleanup** removes the selected global Claude Code profile (including saved conversations, memory, skills, installed plugins, generated skill workspaces and file history) and recognized Desktop session data. These files are not backed up. A project may still reference a Claude plugin after the plugin is removed.
-- Full cleanup also removes recognized empty scratch folders. **Git shadow metadata** requires individual selection in the results, even after Select defaults. On the command line use `-Full -RemoveGitShadow`. Check that your projects do not reference the displayed folder first. DeClaude checks its contents, not external project dependencies. It leaves unfamiliar files, links and nonempty scratch folders alone.
+- Full cleanup can remove empty Claude Desktop scratch folders. It preserves Git shadow directories, unrecognized folders, links and scratch workspaces containing files.
 - **Remove Local Storage** separately backs up the whole selected Claude Desktop LevelDB, verifies its files and then removes the original, including non-tracking records. The backup path appears in the preview and report. This option is independent of Full cleanup. Leave it off to remove only matching live tracking keys.
 - **Protect project folder** in the location picker excludes a local project tree. Project-local .claude directories, Markdown and source files belong with the project. Global .claude/projects stores Claude history and memory. Full cleanup can erase that data even when the actual project is intact. Review paths before deleting.
 

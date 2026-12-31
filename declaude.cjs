@@ -128,28 +128,21 @@ function projectReferences(env,options,warn) {
   }
   return [...retained]
 }
-// Snapshot only generated metadata. Never resolve a path read from a shadow file.
-function workspaceSnapshot(p,kind){
-  const shadow=kind==='Git shadow metadata'
-  const entries=[]
-  const reject=f=>{throw Error('Preserved unrecognized workspace content: '+f)}
-  if(basename(p)!==(shadow?'git-shadow':'scratch-workspaces')) reject(p)
-  walk(p,(f,st)=>{
-    const rel=path.relative(p,f).split(path.sep).join('/')
-    if(!shadow || st.nlink!==1 || st.size>65536 ||
-       !/^(?:cli-temp-roots\.json(?:\.dirty\.copy\.[a-f0-9]{16})?|user-values-[a-f0-9]{12}\/[a-f0-9]{32}|[a-f0-9]{64}(?:-gitconfig|\/(?:config|shadow-of|info\/(?:attributes|exclude))|-gitdir\/(?:HEAD|commondir|shadow-of)))$/.test(rel)) reject(f)
-    const data=fs.readFileSync(f)
-    if(rel.startsWith('user-values-') && !data.toString().startsWith('# Written by Claude Desktop from your git settings')) reject(f)
-    entries.push({f,hash:require('node:crypto').createHash('sha256').update(data).digest('hex')})
-  },d=>{
-    const rel=path.relative(p,d).split(path.sep).join('/')
-    if(rel && !(shadow
-      ? /^(?:fill|scratch|user-values-[a-f0-9]{12}|[a-f0-9]{64}(?:-gitdir)?(?:\/(?:info|refs))?)$/.test(rel)
-      : /^(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\/?){1,2}(?:scratch-\d{4}-\d\d-\d\d-[a-f0-9]+)?$/.test(rel))) reject(d)
-    entries.push({f:d})
+// Collect only empty Claude scratch directory trees. Never unlink files here.
+function scratchFolders(p){
+  const folders=[]
+  const reject=f=>{throw Error('Preserved scratch workspace: '+f)}
+  if(basename(p)!=='scratch-workspaces') reject(p)
+  walk(p,reject,d=>{
+    const rel=path.relative(p,d)
+    const parts=rel.split(path.sep)
+    if(rel && (parts.length>3 || parts.some((n,i)=>i===2
+      ? !/^scratch-\d{4}-\d\d-\d\d-[a-f0-9]+$/.test(n)
+      : !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(n)))) reject(d)
+    folders.push(d)
     return true
   })
-  return entries
+  return folders
 }
 function guard(p, kind) {
   if (!safe(p) || dirname(p)===p || inside(__dirname,p)) throw Error('Unsafe path: '+p)
@@ -157,7 +150,7 @@ function guard(p, kind) {
     if (fs.statSync(p).nlink>1 && kind!=='binary') throw Error('Shared file: '+p)
     return
   }
-  if(kind==='Git shadow metadata'||kind==='Empty scratch folders') return workspaceSnapshot(p,kind)
+  if(kind==='Empty scratch folders') return scratchFolders(p)
   if(kind==='Code profile'||kind==='Claude tools'||kind==='App data') return fullGuard(p,kind)
   if(kind==='Local Storage') kind='leveldb'
   const install = kind==='npm' || kind==='desktop install'
@@ -326,7 +319,6 @@ async function plan(env,inventory,options,identify) {
         if(/^Local Storage$/i.test(n)) continue
         if(norm(d)===norm(join(local,'Claude-Data','claude_pzs8sxrjxfjjc'))){
           if(n==='scratch-workspaces'){add(f,'Empty scratch folders',true);continue}
-          if(n==='git-shadow' && options.gitShadow){add(f,'Git shadow metadata',true);continue}
         }
         if(/^(git-shadow|scratch-workspaces|git-worktrees|projects?|worktrees|workspaces?|\.claude|\.git)$/i.test(n)){
           warn('Preserved workspace: '+f);continue
@@ -575,14 +567,13 @@ async function apply(items,removePackage) {
           console.log('Removed '+count+' tracking key'+(count===1?'':'s')+' and checked other records: '+p)
           continue
         }
-        if(kind==='Git shadow metadata'||kind==='Empty scratch folders'){
+        if(kind==='Empty scratch folders'){
           if(!Array.isArray(snapshot)||JSON.stringify(snapshot)!==JSON.stringify(item.snapshot))
             throw Error('Workspace changed since preview')
           // Nonrecursive removal leaves any newly created content intact.
-          for(const {f,hash} of snapshot.reverse()){
+          for(const f of snapshot.reverse()){
             if(!safe(f)||!inside(f,p)) throw Error('Workspace path changed')
-            if(hash) fs.unlinkSync(f)
-            else fs.rmdirSync(f)
+            fs.rmdirSync(f)
           }
         }
         else if(kind==='Empty app folder') fs.rmdirSync(p)
@@ -630,7 +621,7 @@ function indicators(items) {
 async function main() {
   if(process.platform!=='win32') throw Error('This edition supports Windows only.')
   const {values:o}=parseArgs({options:{
-    gitShadow:{type:'boolean'},full:{type:'boolean'},database:{type:'boolean'},stopClaude:{type:'boolean'},
+    full:{type:'boolean'},database:{type:'boolean'},stopClaude:{type:'boolean'},
     protect:{type:'string',multiple:true,default:[]},scan:{type:'string',multiple:true,default:[]},desktop:{type:'string',multiple:true,default:[]},
     config:{type:'string',multiple:true,default:[]},apply:{type:'boolean'},yes:{type:'boolean'}
   }})

@@ -6,7 +6,7 @@ const {join,dirname}=require('node:path')
 const {ClassicLevel}=require('classic-level')
 const {plan,apply,trackerKey,win}=require('./declaude.cjs')
 function fixture(t) {
-  const root=fs.mkdtempSync(join(require('node:os').tmpdir(),'declaude-test-'))
+  const root=fs.mkdtempSync(join(fs.realpathSync.native(require('node:os').tmpdir()),'declaude-test-'))
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
   const home=join(root,'user'),local=join(home,'local'),app=join(home,'roaming')
   const env={USERPROFILE:home,LOCALAPPDATA:local,APPDATA:app,ProgramFiles:join(root,'Programs'),PATH:''}

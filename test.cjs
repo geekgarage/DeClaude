@@ -145,3 +145,116 @@ test('unreadable LevelDB warns without offering deletion',async t=>{
   assert.match(result.warnings[0],/Could not inspect tracking keys/)
   assert.equal(fs.readFileSync(p,'utf8'),'broken')
 })
+test('full cleanup removes global data and generated repos but keeps nested project settings and tools',async t=>{
+  const {home,root,put,scan,options,env}=fixture(t)
+  const global=join(home,'.claude'),project=join(root,'Claude','my-project')
+  const keep=[put(join(project,'README.md')),put(join(project,'.git','config')),put(join(project,'.claude','settings.json')),
+    put(join(project,'.claude','history.jsonl')),put(join(root,'Claude','tools','platformio.exe'))]
+  put(join(global,'history.jsonl'))
+  put(join(global,'projects','example','records.jsonl'))
+  put(join(global,'projects','example','memory','MEMORY.md'))
+  put(join(global,'plugins','marketplaces','sample','.git','config'))
+  put(join(global,'skill-workspaces','generated','repo','.git','config'))
+  put(join(global,'skill-workspaces','generated','repo','sample.py'))
+  env.CLAUDE_CONFIG_DIR=join(project,'.claude')
+  options.scan=[dirname(project)]
+  assert.ok(!(await scan()).items.some(i=>i.p===global))
+  options.full=true
+  const result=await scan()
+  assert.deepEqual(result.items.map(i=>i.p),[global])
+  assert.equal(await apply(result.items),0)
+  assert.ok(!fs.existsSync(global))
+  for(const f of keep) assert.equal(fs.readFileSync(f,'utf8'),'test')
+})
+test('explicit project dependency prevents deleting global plugin directory',async t=>{
+  const {home,put,scan,options,root}=fixture(t)
+  const project=join(root,'repo')
+  const plugin=put(join(home,'.claude','plugins','tools','utility.js'))
+  put(join(project,'.claude','settings.json'),'{"path":"~/.claude/plugins/tools/utility.js"}')
+  const history=put(join(home,'.claude','history.jsonl'))
+  options.full=true
+  options.protect=[project]
+  const result=await scan()
+  assert.ok(result.warnings.some(w=>w.includes('dependency')))
+  assert.equal(await apply(result.items),0)
+  assert.ok(fs.existsSync(plugin))
+  assert.ok(!fs.existsSync(history))
+})
+test('entire database requires opt-in and a verified backup before deletion',async t=>{
+  const {desktop,put,scan,options}=fixture(t)
+  fs.mkdirSync(join(desktop,'claude-code-sessions'),{recursive:true})
+  const p=join(desktop,'Local Storage','leveldb')
+  fs.mkdirSync(p,{recursive:true})
+  const db=new ClassicLevel(p)
+  await db.put('keep','user data')
+  await db.close()
+  options.full=true
+  assert.ok(!(await scan()).items.some(x=>x.p===p))
+  options.database=true
+  const action=(await scan()).items.find(x=>x.p===p)
+  assert.equal(action.kind,'Local Storage')
+  put(join(action.dest,'existing'))
+  assert.equal(await apply([action]),1)
+  assert.ok(fs.existsSync(p))
+  const next=(await scan()).items.find(x=>x.p===p)
+  assert.equal(await apply([next]),0)
+  assert.ok(!fs.existsSync(p))
+  const copy=new ClassicLevel(next.dest,{createIfMissing:false})
+  try{assert.equal(await copy.get('keep'),'user data')}finally{await copy.close()}
+})
+test('Restart Manager identifies a real sharing violation without closing the unrelated owner',{skip:process.platform!=='win32'},async t=>{
+  const {put,root}=fixture(t)
+  const f=put(join(root,'locked.txt'))
+  const child=require('node:child_process').spawn('powershell.exe',['-NoProfile','-Command',
+    "$s=[IO.File]::Open($env:DECL_TEST,'Open','Read','None');[Console]::WriteLine('ready');[void][Console]::ReadLine();$s.Dispose()"],
+    {env:{...process.env,DECL_TEST:f},windowsHide:true})
+  try{
+    await require('node:events').once(child.stdout,'data')
+    const locks=win('locks',JSON.stringify([f]))
+    const proc=locks.find(l=>l.owner.id===child.pid).owner
+    assert.equal(proc.allowed,false)
+    assert.throws(()=>win('stop',JSON.stringify([proc])),/unverified/)
+    assert.equal(child.exitCode,null)
+  }finally{
+    const done=require('node:events').once(child,'exit')
+    child.stdin.end('\n')
+    await done
+  }
+})
+test('confirmed shutdown rescans the executable path and discovers only recognized binaries',async t=>{
+  const {root,put,inventory,env,options}=fixture(t)
+  const {unlockAndRescan}=require('./declaude.cjs')
+  const dir=join(root,'new location'),exe=put(join(dir,'claude.exe'))
+  const extra=put(join(dir,'previous','claude.exe'))
+  const keep=put(join(dir,'README.md'))
+  let stopped=false
+  const bridge=(mode,input)=>{
+    if(mode==='stop'){stopped=true;return}
+    if(mode==='inventory') return {...inventory,roots:[]}
+    if(mode==='identify') return JSON.parse(input).map(path=>({kind:'code',path}))
+    if(mode==='locks') return []
+    throw Error(mode)
+  }
+  const proc={id:123,path:exe,started:'abc',allowed:false}
+  await assert.rejects(unlockAndRescan({blockers:[proc]},options,bridge,env))
+  assert.equal(stopped,false)
+  const next=await unlockAndRescan({blockers:[{...proc,allowed:true}]},options,bridge,env)
+  assert.ok(stopped)
+  assert.deepEqual(next.items.map(i=>i.p).sort(),[exe,extra].sort())
+  assert.ok(fs.existsSync(keep)&&fs.existsSync(exe))
+})
+test('standalone config removal skips a Markdown project and explicit exclusions',async t=>{
+  const {root,put,options,scan}=fixture(t)
+  const project=join(root,'Notes'),app=join(root,'preferences','.claude')
+  const a=put(join(project,'README.md')),b=put(join(project,'.claude','history.jsonl'))
+  put(join(app,'history.jsonl'))
+  const protect=join(root,'exempt')
+  const c=put(join(protect,'.claude','history.jsonl'))
+  options.full=true
+  options.config=[dirname(b),app,dirname(c)]
+  options.protect=[protect]
+  const preview=await scan()
+  assert.deepEqual(preview.items.map(i=>i.p),[app])
+  assert.equal(await apply(preview.items),0)
+  assert.ok([a,b,c].every(fs.existsSync))
+})

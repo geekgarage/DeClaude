@@ -149,7 +149,7 @@ jobs:
           cat > notes.md <<EOF
           Extract **DeClaude-Windows-x64.zip** and run **DeClaude.exe**. Keep the entire folder together. The compiled launcher checks bundled files before opening the read-only preview.
 
-          DeClaude removes selected local Claude Desktop and Claude Code components, including recognized traces of Umber Finch, Sift and Glistening Summit. Review the selected paths before confirming permanent removal. To uninstall DeClaude, close it and delete its folder.
+          DeClaude removes selected local Claude Desktop and Claude Code components, including recognized traces of Umber Finch, Sift and Glistening Summit. Full cleanup can remove global history, skills and plugins. The separate Local Storage option verifies a backup before removing the database. Review every selected path before confirming permanent removal. To uninstall DeClaude, close it and delete its folder.
 
           **Signing status** - $status
 

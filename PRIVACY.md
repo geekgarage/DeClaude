@@ -6,6 +6,10 @@ DeClaude scans and cleans files on the local Windows account. The application do
 
 DeClaude reads installation locations, process information, application registrations, file metadata and selected Claude files to identify cleanup actions. It checks selected application storage for tracking markers. The interface displays local paths and warnings. Reports can reveal usernames or private folder names. Redact them before sharing screenshots or issue reports.
 
+In Full cleanup mode DeClaude reads limited local session metadata and project configuration files to find references to global skills, plugins and workspaces. This may include the first 32 KiB of a local Claude transcript to locate its working directory. Full cleanup can permanently delete history and customizations. Windows Restart Manager identifies processes holding selected files. Their names, IDs and executable paths are used locally for review and rescanning.
+
+Selecting Remove Local Storage creates a verified copy under LocalAppData in a DeClaude-preserved directory before removing the original. The backup can include tracking records, sign-in state and other sensitive data. It remains until you remove it.
+
 To avoid modifying the original LevelDB during a scan, DeClaude copies the database to a temporary directory, checks active keys and removes the copy when done. An interruption may leave a folder named declaude-preview- followed by a random suffix in the Windows temporary directory. Treat it as sensitive.
 
 The portable launcher reads the packaged files to verify their integrity. DeClaude may delete selected credentials and settings. Before removing a Windows package with remaining local data, it saves a verified copy under the user's LocalAppData folder in a DeClaude-preserved directory. This copy may contain sensitive files. It stays there until you remove it. Secure the copy and check that important work is safe before deleting it.

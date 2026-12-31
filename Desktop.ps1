@@ -14,7 +14,7 @@ try {
     if (!(Test-Path -LiteralPath "$PSScriptRoot\node_modules\classic-level")) { throw 'Dependencies are missing. Use the portable ZIP or follow the README setup instructions.' }
     $window=[Windows.Markup.XamlReader]::Parse([IO.File]::ReadAllText("$PSScriptRoot\Desktop.xaml"))
     $ui=@{}
-    foreach ($name in 'Scan','AddFolder','RemoveFolder','Folders','FolderType','Heading','Status','Intro','Review','Progress','Toggle','Report','Count','Results','Warnings','Indicators','Clean','Note') {
+    foreach ($name in 'Full','Database','Scan','AddFolder','RemoveFolder','Folders','FolderType','Heading','Status','Intro','Review','Progress','Toggle','Report','Count','Results','Warnings','Indicators','Clean','Note') {
         $ui[$name]=$window.FindName($name)
         if (!$ui[$name]) { throw "Missing control $name" }
     }
@@ -31,8 +31,8 @@ function Stop-Preview {
 }
 function Set-Phase($value) {
     $script:phase=$value
-    $busy=$value -in 'scanning','applying'
-    foreach($key in 'Scan','AddFolder','RemoveFolder','FolderType','Folders','Toggle','Results') { $ui[$key].IsEnabled=!$busy }
+    $busy=$value -in 'scanning','applying','unlocking'
+    foreach($key in 'Full','Database','Scan','AddFolder','RemoveFolder','FolderType','Folders','Toggle','Results') { $ui[$key].IsEnabled=!$busy }
     $ui.Progress.IsIndeterminate=$busy
     $ui.Progress.Visibility=if($busy){'Visible'}else{'Hidden'}
     $ui.Clean.IsEnabled=$false
@@ -50,14 +50,19 @@ function Reset-View {
     $ui.Indicators.Text='Checks for Umber Finch, Sift and Glistening Summit.'
     $ui.Note.Text='Nothing is removed until you confirm.'
     $ui.Scan.Content='Scan this PC'
+    $ui.Clean.Content='Review removal'
+    if($ui.Full.IsChecked){ $ui.Note.Text='Full cleanup removes Claude history, global settings, plugins and skill workspaces.' }
 }
 function Update-Selection {
     $n=@($script:boxes | Where-Object IsChecked).Count
     $ui.Count.Text="$n of $($script:boxes.Count) actions selected"
     $ui.Toggle.Content=if($n){'Clear selection'}else{'Select all'}
-    $ui.Clean.IsEnabled=($script:phase -eq 'ready' -and $n -gt 0 -and !$script:response.running)
+    $ui.Clean.IsEnabled=($script:phase -eq 'ready' -and (($n -gt 0 -and !$script:response.running) -or $script:response.blockers.Count -gt 0))
 }
 function Show-Preview($data) {
+    $ui.Results.Items.Clear()
+    $ui.Warnings.Visibility='Collapsed'
+    $ui.Clean.Content='Review removal'
     $script:response=$data
     Set-Phase 'ready'
     $ui.Scan.Content='Scan again'
@@ -66,6 +71,7 @@ function Show-Preview($data) {
     $ui.Heading.Text='Review scan results'
     $ui.Status.Text='Uncheck anything you want to keep. No changes made.'
     $ui.Note.Text='Removal is permanent. Settings and saved sign-ins may be cleared.'
+    if($ui.Full.IsChecked){ $ui.Note.Text='Full cleanup removes global history, plugins, skills and sessions. Save your work first.' }
     if($data.running) { $ui.Note.Text='Close Claude Desktop and Claude Code, then scan again.' }
     if(!$data.items.Count) {
         $ui.Review.Visibility='Collapsed'
@@ -80,6 +86,12 @@ function Show-Preview($data) {
             $ui.Status.Text='Scan complete. No eligible cleanup actions found.'
             $ui.Report.Text='No matching cleanup items were found in the scanned locations. DeClaude keeps shared storage when it contains no matching tracking keys. Your project files and history stay in place.'
         }
+    }
+    if($data.blockers.Count){
+        $ui.Clean.Content='Close Claude and rescan'
+        $ui.Note.Text='Save your work. Review running processes before closing them.'
+        $ui.Heading.Text='Claude is running'
+        $ui.Status.Text='Review the process list and rescan before selecting files.'
     }
     $ui.Indicators.Text=if($data.hits.Count){'Text matches: '+($data.hits -join ', ')+'. A match does not prove execution.'}else{'No readable tracking markers found in the inspected data.'}
     if($data.warnings.Count){
@@ -150,7 +162,7 @@ function Start-Preview {
     $script:worker.StartInfo=$info
     [void]$script:worker.Start()
     $script:errTask=$script:worker.StandardError.ReadToEndAsync()
-    Send-Request @{action='scan';folders=@($ui.Folders.Items)}
+    Send-Request @{action='scan';folders=@($ui.Folders.Items);full=[bool]$ui.Full.IsChecked;database=[bool]$ui.Database.IsChecked}
 }
 function Read-Response {
     if(!$script:pending.IsCompleted){return}
@@ -170,13 +182,15 @@ $ui.Toggle.Add_Click({
     foreach($box in $script:boxes){$box.IsChecked=$value}
     Update-Selection
 })
+$ui.Full.Add_Click({Reset-View})
+$ui.Database.Add_Click({Reset-View})
 $ui.AddFolder.Add_Click({
     $picker=New-Object Windows.Forms.FolderBrowserDialog
     $picker.ShowNewFolderButton=$false
     $picker.Description='Choose a local folder for '+$ui.FolderType.Text
     try {
         if($picker.ShowDialog() -eq 'OK'){
-            $kind=@('scan','desktop','config')[$ui.FolderType.SelectedIndex]
+            $kind=@('scan','desktop','config','protect')[$ui.FolderType.SelectedIndex]
             if(@($ui.Folders.Items | Where-Object { $_.p -eq $picker.SelectedPath }).Count){return}
             [void]$ui.Folders.Items.Add([pscustomobject]@{type=$kind;p=$picker.SelectedPath;label=$ui.FolderType.Text})
             $ui.Folders.SelectedIndex=$ui.Folders.Items.Count-1
@@ -209,10 +223,23 @@ $ui.Warnings.Add_Click({
     [void]$dialog.ShowDialog()
 })
 $ui.Clean.Add_Click({
+    if($script:phase -eq 'ready' -and $script:response.blockers.Count){
+        $msg='Close these Claude processes?'+[Environment]::NewLine*2+($script:response.blockers -join [Environment]::NewLine)+[Environment]::NewLine*2+'Processes that do not exit will be stopped forcibly. Unsaved work may be lost. Their installation paths will be checked again before removal.'
+        if([Windows.MessageBox]::Show($window,$msg,'Confirm process shutdown','YesNo','Warning','No') -ne 'Yes'){return}
+        try{
+            Set-Phase 'unlocking'
+            $ui.Heading.Text='Closing Claude'
+            $ui.Status.Text='Rechecking locks and installation paths...'
+            Send-Request @{action='unlock';confirm='STOP'}
+        }catch{Show-Report 'Unable to rescan' 'Review the message below.' $_.Exception.Message}
+        return
+    }
     $ids=@($script:boxes | Where-Object IsChecked | ForEach-Object {$_.Tag})
     if(!$ids.Count -or $script:phase -ne 'ready'){return}
     $summary=($script:response.items | Where-Object {$_.id -in $ids} | Group-Object category | ForEach-Object {"$($_.Name)  ($($_.Count))"}) -join [Environment]::NewLine
     $msg="Apply $($ids.Count) selected actions?"+[Environment]::NewLine*2+$summary+[Environment]::NewLine*2+'Deletion is permanent. You may lose local settings and sign-ins. Back up important work first.'
+    if($ui.Full.IsChecked){$msg+=[Environment]::NewLine*2+'Full cleanup includes selected global Claude data, conversations, memory, skills, plugin installations and skill workspaces. These are not backed up.'}
+    if(@($script:response.items | Where-Object {$_.id -in $ids -and $_.category -eq 'Local Storage'}).Count){$msg+=[Environment]::NewLine*2+'The entire selected Local Storage database will be backed up and removed, including non-tracking records.'}
     if([Windows.MessageBox]::Show($window,$msg,'Confirm cleanup','YesNo','Warning','No') -ne 'Yes'){return}
     try {
         Set-Phase 'applying'
@@ -222,7 +249,7 @@ $ui.Clean.Add_Click({
     } catch {Show-Report 'Cleanup interrupted' 'Scan again to verify changes.' $_.Exception.Message}
 })
 $window.Add_Closing({param($sender,$eventArgs)
-    if($script:phase -eq 'applying'){$eventArgs.Cancel=$true;return}
+    if($script:phase -in 'applying','unlocking'){$eventArgs.Cancel=$true;return}
     Stop-Preview
 })
 if($SmokeTest){

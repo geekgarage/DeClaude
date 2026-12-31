@@ -1,7 +1,23 @@
-param([ValidateSet('inventory','identify','remove')][string]$Mode = 'inventory')
+param([ValidateSet('inventory','identify','remove','locks','stop')][string]$Mode = 'inventory')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
+. "$PSScriptRoot\locks.ps1"
+if ($Mode -eq 'stop') {
+    $items = @([Console]::In.ReadToEnd() | ConvertFrom-Json)
+    foreach($item in $items){Stop-ReviewedClaude $item}
+    exit
+}
+if ($Mode -eq 'locks') {
+    $files = @([Console]::In.ReadToEnd() | ConvertFrom-Json)
+    $found = foreach($lock in Find-LockedFiles $files){
+        $proc=if($lock.processId){ Get-Process -Id $lock.processId -ErrorAction SilentlyContinue }
+        $info=if($proc){ Get-ClaudeProcessInfo $proc }else{ [pscustomobject]@{id=$lock.processId;name='Unknown';path='';allowed=$false} }
+        [pscustomobject]@{file=$lock.file;owner=$info}
+    }
+    ConvertTo-Json -InputObject @($found) -Compress -Depth 4
+    exit
+}
 if ($Mode -eq 'identify') {
     $items = @([Console]::In.ReadToEnd() | ConvertFrom-Json)
     $found = foreach ($file in $items) {
@@ -47,7 +63,8 @@ foreach ($base in 'HKCU:\Software','HKLM:\Software','HKLM:\Software\WOW6432Node'
     }
 }
 $running = @(Get-Process -Name claude,claude-code,claude-desktop -ErrorAction SilentlyContinue)
-$paths += @($running | Where-Object Path | ForEach-Object { Split-Path -LiteralPath $_.Path })
+$details = @($running | ForEach-Object { Get-ClaudeProcessInfo $_ })
+$paths += @($details | Where-Object allowed | ForEach-Object { Split-Path -LiteralPath $_.path })
 $activeCli = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object {
     $_.CommandLine -match '[\\/]@anthropic-ai[\\/]claude-code[\\/](cli|bin)[\\/.]'
 })
@@ -55,5 +72,6 @@ $activeCli = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-O
     roots=@($paths | Sort-Object -Unique)
     registered=$entries
     packages=@($packages | Select-Object PackageFullName,InstallLocation)
+    processes=$details
     running=($running.Count + $activeCli.Count)
 } | ConvertTo-Json -Compress -Depth 4

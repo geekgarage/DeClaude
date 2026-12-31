@@ -44,12 +44,98 @@ function walk(p, visit, descend=()=>true) {
   } else if (stat.isFile()) visit(p,stat)
   else throw Error('Unexpected file type: '+p)
 }
+// Do not treat arbitrary folders named Claude as app data.
+function projectMarker(d,ignoreConfig=false) {
+  return ['.git','.hg','.svn','package.json','pyproject.toml','Cargo.toml','go.mod','pom.xml','CLAUDE.md','CMakeLists.txt','.claude']
+    .some(n=>(!ignoreConfig||n!=='.claude')&&exists(join(d,n)))
+}
+function projectAncestor(p,u) {
+  for(let d=dirname(p);dirname(d)!==d && norm(d)!==norm(u) && norm(d)!==norm(require("node:os").homedir());d=dirname(d)) {
+    const configParent=basename(p).toLowerCase()==='.claude' && d===dirname(p)
+    if((configParent && names(d).some(n=>/\.(md|sln|csproj|py|js|ts|cpp|rs|go|java|kt|php)$/i.test(n))) ||
+       projectMarker(d,configParent) || /^(projects?|repos?|workspaces?|src|source|git-worktrees|scratch-workspaces|git-shadow)$/i.test(basename(d))) return true
+  }
+  return false
+}
+function fullGuard(p,kind) {
+  const code=kind==='Code profile'
+  const rootConfig=code && basename(p).toLowerCase()==='.claude'
+  function visit(d,managed){
+    for(const n of names(d)){
+      const f=join(d,n),st=fs.lstatSync(f)
+      const owned=managed || (basename(p)==='local-agent-mode-sessions' && d===p && n==='skills-plugin') || (rootConfig && d===p && /^(plugins|skill-workspaces|skills)$/i.test(n))
+      if(st.isSymbolicLink()||(!st.isFile()&&!st.isDirectory())||(!owned&&st.nlink>1&&st.isFile()))
+        throw Error('Linked or shared file preserved: '+f)
+      if((n==='.git' && !st.isDirectory()) || (n==='worktrees' && basename(d)==='.git'))
+        throw Error('External worktree preserved: '+f)
+      if(!owned && (
+          /^(\.git|\.svn|\.hg|\.claude|\.gitmodules|.*\.git|git-shadow|git-worktrees|scratch-workspaces|worktrees|repos?|src|source|workspace|workspaces|project)$/i.test(n) ||
+          (/^projects$/i.test(n)&&!(rootConfig&&d===p)) ||
+          /^(pyproject\.toml|Cargo\.toml|go\.mod|pom\.xml|CMakeLists\.txt|package\.json|.*\.sln|.*\.csproj)$/i.test(n) ||
+          (n.toLowerCase()==='claude.md' && !(rootConfig && d===p)) ||
+          (!code && /\.(md|py|rs|go|java|cpp|cs|ts|tsx|jsx|vue|rb|php|ps1|ipynb|js|html|sh|c|h)$/i.test(n)) ||
+          (code && /\.(md|py|rs|go|java|cpp|ts|js|cs)$/i.test(n) && !/^(?:CLAUDE|changelog)\.md$/i.test(n) &&
+            !/^(?:\.cloud-memory-backups|projects|commands|agents|memory|plans|cache|skills|plugins|skill-workspaces)$/i.test(rootConfig?path.relative(p,f).split(path.sep)[0]:basename(p)))))
+        throw Error('Project or workspace preserved: '+f)
+      if(st.isDirectory()) visit(f,owned)
+    }
+  }
+  visit(p,kind==='Claude tools'||(kind==='App data' && ['rpm','terminal-shell-integration'].includes(basename(p))))
+}
+function projectReferences(env,options,warn) {
+  const u=env.USERPROFILE,base=join(u,'.claude')
+  const dirs=new Set([...(options.protect||[]),...(options.scan||[]),...Object.keys(json(join(u,'.claude.json'))?.projects||{})])
+  const installed=json(join(base,'plugins','installed_plugins.json'))
+  for(const records of Object.values(installed?.plugins||{}))
+    if(Array.isArray(records)) for(const entry of records) if(entry.projectPath) dirs.add(entry.projectPath)
+  // Read only project path metadata, never search conversations for plugin names.
+  const history=join(base,'projects')
+  if(exists(history)&&safe(history)){
+    for(const name of names(history)) {
+      const d=join(history,name)
+      if(!safe(d)||!fs.statSync(d).isDirectory()) continue
+      for(const file of names(d).filter(n=>n.endsWith('.jsonl'))){
+        const f=join(d,file)
+        if(!safe(f)) continue
+        const fd=fs.openSync(f,'r'),buf=Buffer.alloc(32768)
+        try{
+          const head=buf.toString('utf8',0,fs.readSync(fd,buf))
+          const m=head.match(/"cwd"\s*:\s*("(?:\\.|[^"\\])*")/)
+          if(m) dirs.add(JSON.parse(m[1]))
+        }finally{fs.closeSync(fd)}
+      }
+    }
+  }
+  const retained=new Set()
+  for(const d of dirs){
+    if(typeof d!=='string'||!path.isAbsolute(d)||d.startsWith('\\\\')||!exists(d)||!safe(d)||norm(d)===norm(u)) continue
+    for(const name of ['plugins','skill-workspaces','skills']){
+      const location=join(base,name)
+      if(inside(d,location)) retained.add(location)
+      for(const child of ['.claude','.claude/plugins','.claude/skills','.claude/skill-workspaces']){
+        const f=join(d,child)
+        if(exists(f)&&inside(fs.realpathSync.native(f),location)) retained.add(location)
+      }
+    }
+    for(const n of ['.claude/settings.json','.claude/settings.local.json','.mcp.json','CLAUDE.md','package.json']){
+      const f=join(d,n)
+      if(!exists(f)||!safe(f)||!fs.statSync(f).isFile()||fs.statSync(f).size>2e6) continue
+      const text=fs.readFileSync(f,'utf8').replace(/\\+/g,'/').toLowerCase()
+      if(/"enabledplugins"\s*:\s*\{[^}]*:\s*true/.test(text))
+        warn('Claude plugin integration will be unavailable after uninstall. Project settings stay intact: '+f)
+      for(const name of ['plugins','skill-workspaces','skills']) if(text.includes('.claude/'+name)) retained.add(join(base,name))
+    }
+  }
+  return [...retained]
+}
 function guard(p, kind) {
   if (!safe(p) || dirname(p)===p || inside(__dirname,p)) throw Error('Unsafe path: '+p)
   if (!fs.statSync(p).isDirectory()) {
     if (fs.statSync(p).nlink>1 && kind!=='binary') throw Error('Shared file: '+p)
     return
   }
+  if(kind==='Code profile'||kind==='Claude tools'||kind==='App data') return fullGuard(p,kind)
+  if(kind==='Local Storage') kind='leveldb'
   const install = kind==='npm' || kind==='desktop install'
   walk(p,(f,s)=>{
     const n=basename(f)
@@ -130,15 +216,30 @@ async function cleanDB(p,expected) {
 const caches=strings('Cache|Code Cache|GPUCache|GPUPersistentCache|DawnGraphiteCache|DawnWebGPUCache|GrShaderCache|ShaderCache|Crashpad|Service Worker/CacheStorage|Service Worker/ScriptCache|Network|logs|sentry')
 const prefs=strings('claude_desktop_config.json|config.json|Preferences|Local State|ant-device-registry.json|ant-did|buddy-tokens.json|ccd-ids.json|fcache|DIPS|DIPS-journal|Cookies|Cookies-journal|last-good-load.json|window-state.json|launch-image-pages.json|artifact-apps-installed-win32.json|slate-mooring.json|ssh-remote-server-state.json|remote-control-state.json|ready-for-second-start|mark_lastQuitCleanup|mark_launch_in_progress|declarative_performance_observer.db|declarative_performance_observer.db-journal')
 async function plan(env,inventory,options,identify) {
+  const dbPaths=[]
   const list=new Map(), warnings=new Set(), candidates=new Set(), desktop=new Set()
   const u=env.USERPROFILE, local=env.LOCALAPPDATA, roaming=env.APPDATA
   const warn=e=>warnings.add(String(e.message||e))
   const attempt=fn=>{try{fn()}catch(e){warn(e)}}
+  const protectedRoots=(options.protect||[]).map(x=>resolve(x))
+  if(options.full){
+    try{
+      for(const keep of projectReferences(env,options,warn)){
+        protectedRoots.push(keep)
+        warn('Project dependency preserved: '+keep)
+      }
+    }catch(e){
+      for(const n of ['plugins','skill-workspaces','skills']) protectedRoots.push(join(u,'.claude',n))
+      warn('Could not check project dependencies. Preserved tools: '+e.message)
+    }
+  }
+  const protectedTarget=p=>protectedRoots.some(r=>inside(p,r)||inside(r,p))
   const roots=[u,local,roaming,env.SystemRoot,env.ProgramFiles].filter(Boolean)
   const packageRoots=inventory.packages.map(x=>x.InstallLocation).filter(Boolean)
   function add(p,kind='file',dir=false) {
     if (!exists(p) || list.has(norm(p))) return
     attempt(()=>{
+      if(protectedTarget(p)) return
       if (roots.some(r=>inside(r,p)) || packageRoots.some(r=>inside(p,r))) return
       if (fs.lstatSync(p).isDirectory()!==dir) throw Error('Unexpected type: '+p)
       guard(p,kind)
@@ -146,13 +247,32 @@ async function plan(env,inventory,options,identify) {
       list.set(norm(p),{p,kind,dir,ino:s.ino,size:s.size,mtime:s.mtimeMs})
     })
   }
+  function codeProfile(d) {
+    if(!options.full||!exists(d)||!safe(d)||protectedRoots.some(r=>inside(d,r))) return
+    if(norm(d)!==norm(join(u,'.claude')) && (basename(d).toLowerCase()!=='.claude' || projectAncestor(d,u))) return
+    if(exists(join(d,'.git'))||exists(join(d,'package.json'))) return
+    if(!protectedTarget(d)) try {guard(d,'Code profile');add(d,'Code profile',true);return} catch {}
+    // Split around protected subtrees without moving a user's checkout.
+    for(const n of names(d)){
+      const f=join(d,n)
+      if(/^(plugins|skills|skill-workspaces)$/i.test(n)){add(f,'Claude tools',true);continue}
+      if(/^(worktrees|repos?|src|source|workspaces?|project|\.git.*|\.claude)$/i.test(n)){
+        warn('Preserved workspace: '+f);continue
+      }
+      if(!/^(?:\.cloud-memory-backups|backups|cache|debug|downloads|file-history|history\.jsonl|plugins|projects|session-env|sessions|shell-snapshots|skills|spares|state|telemetry|uploads|statsig|plans|tasks|todos|paste-cache|agents|commands|hooks|memory|settings(?:\.local)?\.json|CLAUDE\.md|\.credentials\.json|\.claude\.json|\.last-.*|.*\.json)$/i.test(n)){
+        warn('Unrecognized Code data preserved: '+f);continue
+      }
+      add(f,'Code profile',fs.lstatSync(f).isDirectory())
+    }
+  }
   function consider(p) {
+    if(!exists(p)||protectedTarget(p)||projectAncestor(p,u)) return
     if (exists(p) && safe(p) && fs.statSync(p).isFile() && !packageRoots.some(r=>inside(p,r))) candidates.add(resolve(p))
   }
   function npm(prefix) {
     const pkg=join(prefix,'node_modules','@anthropic-ai','claude-code')
     if (json(join(pkg,'package.json'))?.name!=='@anthropic-ai/claude-code') return
-    if (basename(prefix).toLowerCase()==='node_modules' || exists(join(prefix,'package.json')) || exists(join(prefix,'.git'))) {warn('Project-local npm install preserved: '+prefix);return}
+    if (projectAncestor(join(prefix,'claude.exe'),u) || basename(prefix).toLowerCase()==='node_modules' || exists(join(prefix,'package.json')) || exists(join(prefix,'.git'))) {warn('Project-local npm install preserved: '+prefix);return}
     add(pkg,'npm',true)
     if (!list.has(norm(pkg))) return
     for(const n of ['claude','claude.cmd','claude.ps1']) {
@@ -166,20 +286,39 @@ async function plan(env,inventory,options,identify) {
     for(const n of names(d)) if (/^\d+\.\d+\.\d+([-.]\w+)*$/.test(n)) consider(join(d,n))
   }
   function profile(d,explicit=false) {
-    if (!exists(d) || !safe(d)) return
+    if (!exists(d) || !safe(d) || protectedTarget(d) || projectAncestor(d,u)) return
     const marker=exists(join(d,'claude_desktop_config.json')) || exists(join(d,'ant-device-registry.json')) ||
       exists(join(d,'claude-code-sessions')) || exists(join(d,'ant-did'))
-    if(!marker && !explicit) return
-    if (!marker) {warn('Unrecognized profile: '+d);return}
+    const knownProfile=[join(local,'Claude-Data','claude_pzs8sxrjxfjjc'),join(roaming,'Claude'),join(local,'Claude'),join(local,'Claude-3p')].some(x=>norm(x)===norm(d))
+    if(!marker && !explicit && !(knownProfile && (options.full||options.database||exists(join(d,'Local Storage','leveldb','CURRENT'))))) return
+    if (!marker && !knownProfile) {warn('Unrecognized profile: '+d);return}
     if (roots.some(r=>inside(r,d)) || exists(join(d,'.git')) || exists(join(d,'package.json'))) {warn('Protected profile path: '+d);return}
     if (!explicit && ![join(roaming,'Claude'),join(local,'Claude'),join(local,'Claude-3p'),join(local,'Claude-Data','claude_pzs8sxrjxfjjc')].some(x=>norm(x)===norm(d)) && !exists(join(d,'Local State')) && !exists(join(d,'claude-code-sessions'))) return
     if (desktop.has(norm(d))) return
     desktop.add(norm(d))
+    if(options.full){
+      for(const n of names(d)){
+        const f=join(d,n)
+        if(/^Local Storage$/i.test(n)) continue
+        if(/^(git-shadow|scratch-workspaces|git-worktrees|projects?|worktrees|workspaces?|\.claude|\.git)$/i.test(n)){
+          warn('Preserved workspace: '+f);continue
+        }
+        if(fs.lstatSync(f).isDirectory()){
+          if([...caches,...strings('blob_storage|claude-code|claude-code-spare|claude-code-sessions|downloads-under-way|Extension State|File System|IndexedDB|local-agent-mode-sessions|plugin-list|rpm|scheduled-task-grants|Session Storage|Shared Dictionary|shared_proto_db|spaces-present|terminal-shell-integration|VideoDecodeStats|WebStorage|Service Worker|Dictionaries|Partitions|Storage|Network Action Predictor')].includes(n))
+            add(f,'App data',true)
+        }else if(/^(ccd-.*\.json|claude-code-image-pages\.json|cowork-.*\.json|git-worktrees\.json|mark[-_].*|plan-usage-history\.json|remote-file-download-parts\.json)$/i.test(n)) add(f,'App data')
+      }
+    }
     for (const n of caches) add(join(d,n),'cache',true)
     for (const n of prefs) add(join(d,n),'desktop data')
     for (const n of names(d)) if (/^(?:umber[ _.-]?finch|glistening[ _.-]?summit|s-122\.js)(?:\.(?:dll|exe|node|bin|json|js))?$/i.test(n)) add(join(d,n),'indicator')
     const db=join(d,'Local Storage','leveldb')
-    if(exists(db)) add(db,'leveldb',true)
+    if(exists(db)) {
+      add(db,options.database?'Local Storage':'leveldb',true)
+      const action=list.get(norm(db))
+      if(action) dbPaths.push(db)
+      if(options.database && action) action.dest=join(local,'DeClaude-preserved-'+require('node:crypto').randomUUID())
+    }
     for (const folder of ['claude-code','claude-code-spare']) {
       const bin=join(d,folder)
       if (exists(bin)) attempt(()=>walk(bin,f=>{
@@ -190,8 +329,14 @@ async function plan(env,inventory,options,identify) {
   }
   function config(d,standard=false) {
     if (!exists(d) || !safe(d)) return
-    if (roots.some(r=>inside(r,d)) || exists(join(d,'.git')) || exists(join(d,'package.json'))) {warn('Protected config path: '+d);return}
+    if (roots.some(r=>inside(r,d)) || protectedRoots.some(r=>inside(d,r)) || exists(join(d,'.git')) || exists(join(d,'package.json'))) {warn('Protected config path: '+d);return}
+    if(!standard && (projectAncestor(d,u)||protectedTarget(d))) {warn('Project-local configuration preserved: '+d);return}
+    if(!standard && basename(d).toLowerCase()==='.claude' && !options.config.some(p=>norm(p)===norm(d)) &&
+        !exists(join(d,'.credentials.json')) && !exists(join(d,'.claude.json'))){
+      warn('Ambiguous .claude folder preserved: '+d);return
+    }
     if (!standard && !['.claude.json','.credentials.json','history.jsonl'].some(n=>exists(join(d,n)))) {warn('Unrecognized Code config: '+d);return}
+    codeProfile(d)
     for(const n of strings('settings.json|settings.local.json|.credentials.json|.last-update-result.json|.last-cleanup|mcp-needs-auth-cache.json')) add(join(d,n),'code settings')
     for(const n of strings('cache|telemetry|debug|statsig|shell-snapshots')) add(join(d,n),'cache',true)
     const dirs=[d,join(d,'backups')]
@@ -199,11 +344,19 @@ async function plan(env,inventory,options,identify) {
     for (const base of dirs) if(exists(base)&&safe(base)) for(const n of names(base)) {
       if(!/^\.claude\.json(?:\.(?:backup|bak)(?:[.-]\d+)?)?$/.test(n)) continue
       const f=join(base,n),obj=json(f)
-      if (!obj || obj.history?.length || Object.values(obj.projects||{}).some(v=>v?.history?.length)) warn('Mixed or unreadable settings preserved: '+f)
+      if (!options.full && (!obj || obj.history?.length || Object.values(obj.projects||{}).some(v=>v?.history?.length))) warn('Mixed or unreadable settings preserved: '+f)
       else add(f,'code settings')
     }
   }
   const standard=join(u,'.claude')
+  if(options.full){
+    for(const d of [join(local,'Claude'),join(roaming,'Claude'),join(local,'Claude-3p'),join(local,'Claude-Data','claude_pzs8sxrjxfjjc')])
+      if(exists(d)&&safe(d)&&!names(d).length) add(d,'Empty app folder',true)
+    for(const f of [join(u,'.cache','claude'),join(u,'.local','state','claude'),join(u,'.local','share','claude'),join(local,'claude-cli-nodejs'),join(local,'claude-mcp-browser-bridge-'+env.USERNAME)]){
+      if(exists(f)&&!projectAncestor(f,u)) add(f,'App data',true)
+    }
+    for(const n of names(u)) if(/^\.claude\.json(?:\.(?:backup|bak)(?:[.-]\d+)?)?$/.test(n)) add(join(u,n),'code settings')
+  }
   attempt(()=>config(standard,true))
   if (!exists(standard) && exists(join(u,'.claude.json'))) {
     const f=join(u,'.claude.json'), obj=json(f)
@@ -227,10 +380,10 @@ async function plan(env,inventory,options,identify) {
   })
   const seen=new Set()
   function scan(d,depth) {
-    if(!exists(d)||seen.has(norm(d))||!safe(d)||!fs.statSync(d).isDirectory()) return
+    if(!exists(d)||protectedTarget(d)||seen.has(norm(d))||!safe(d)||!fs.statSync(d).isDirectory()) return
     seen.add(norm(d))
     const files=names(d)
-    if (files.includes('.git') || files.includes('CLAUDE.md') || files.includes('package.json')) {warn('Project skipped: '+d);return}
+    if (projectMarker(d)) {warn('Project skipped: '+d);return}
     if(files.includes('node_modules')) npm(d)
     if((files.includes('claude_desktop_config.json') || files.includes('ant-device-registry.json')) &&
        (files.includes('Local State') || files.includes('claude-code-sessions') || files.includes('ant-did'))) profile(d)
@@ -267,6 +420,7 @@ async function plan(env,inventory,options,identify) {
   for(const name of inventory.registered) warn('Review classic installer registration in Windows Installed apps: '+name)
   for(const item of inventory.packages) {
     const data=join(local,'Packages','Claude_pzs8sxrjxfjjc')
+    if(protectedTarget(data)){warn('Protected package data: '+data);continue}
     let occupied=false
     attempt(()=>{
       if(exists(data)) walk(data,()=>{occupied=true})
@@ -286,9 +440,61 @@ async function plan(env,inventory,options,identify) {
     }
   }
   const items=[...list.values()]
-  return {items:items.filter(i=>!items.some(j=>j.dir && j!==i && inside(i.p,j.p))),warnings:[...warnings]}
+  const result={items:items.filter(i=>!items.some(j=>j.dir && j!==i && inside(i.p,j.p))),warnings:[...warnings]}
+  if(options.full){
+    const parents=[...desktop].filter(d=>[join(local,'Claude'),join(roaming,'Claude'),join(local,'Claude-3p'),join(local,'Claude-Data','claude_pzs8sxrjxfjjc')].some(x=>norm(x)===d))
+    for(const item of result.items) {
+      item.prune=parents.filter(d=>inside(item.p,d)&&!protectedTarget(d))
+      if(item.kind==='Local Storage') item.prune.unshift(dirname(item.p))
+    }
+  }
+  if(options.lockCheck) result.dbPaths=dbPaths
+  return result
 }
 
+function processLabel(proc) {
+  return proc.name+' (PID '+proc.id+') '+(proc.path||'path unavailable')
+}
+async function scanMachine(options,extraRoots=[],bridge=win,env=process.env) {
+  const inventory=bridge('inventory')
+  inventory.roots.push(...extraRoots)
+  const result=await plan(env,inventory,{...options,lockCheck:true},fs=>bridge('identify',JSON.stringify(fs))||[])
+  const candidates=new Set()
+  for(const item of [...result.items,...result.dbPaths.map(p=>({p,kind:'leveldb'}))]){
+    if(item.kind==='MSIX') continue
+    try {walk(item.p,f=>candidates.add(f))} catch(e){result.warnings.push(e.message)}
+  }
+  const processes=new Map()
+  for(const owner of inventory.processes||[]){
+    if(owner.allowed) processes.set(owner.id,owner)
+    else result.warnings.push('Unverified process left running: '+processLabel(owner))
+  }
+  const retained=new Set()
+  if(candidates.size){
+    const files=[...candidates]
+    for(let i=0;i<files.length;i+=10000){
+      const locks=bridge('locks',JSON.stringify(files.slice(i,i+10000)))||[]
+      for(const {file,owner} of locks){
+        result.warnings.push('Locked: '+file+' - '+processLabel(owner))
+        if(owner.allowed) processes.set(owner.id,owner)
+        else for(const item of result.items) if(item.kind!=='MSIX' && inside(file,item.p)) retained.add(item)
+      }
+    }
+  }
+  result.items=result.items.filter(i=>!retained.has(i))
+  result.blockers=[...processes.values()]
+  result.running=Boolean(inventory.running||result.blockers.length)
+  if(result.running && !result.blockers.length) result.warnings.push('Close remaining Claude sessions manually and scan again.')
+  return result
+}
+async function unlockAndRescan(preview,options,bridge=win,env=process.env) {
+  if(!preview.blockers.length||preview.blockers.some(p=>!p.allowed||!p.path||!p.started)) throw Error('No verified processes to close')
+  const roots=preview.blockers.map(p=>dirname(p.path))
+  bridge('stop',JSON.stringify(preview.blockers))
+  const next=await scanMachine(options,roots,bridge,env)
+  next.warnings.unshift('Rechecked installation paths after closing Claude: '+[...new Set(roots)].join(', '))
+  return next
+}
 function preservePackage(p, destination) {
   if(!exists(p)) return
   const files=[]
@@ -313,7 +519,7 @@ function preservePackage(p, destination) {
     fs.copyFileSync(f,target,fs.constants.COPYFILE_EXCL)
     if(hash(f)!==hash(target)) throw Error('Backup verification failed for '+f)
   }
-  console.log('Verified package data saved at '+destination)
+  console.log('Verified backup saved at '+destination)
 }
 async function apply(items,removePackage) {
   let errors=0
@@ -329,15 +535,24 @@ async function apply(items,removePackage) {
         const s=fs.statSync(p)
         if(s.ino!==item.ino || s.isDirectory()!==dir || s.mtimeMs!==item.mtime || s.size!==item.size)
           throw Error('Changed since preview: '+p)
+        if(kind==='Local Storage'){
+          if(!item.dest || !names(p).length) throw Error('Cannot back up empty or unidentified Local Storage')
+          preservePackage(p,item.dest)
+          guard(p,kind)
+          if(names(p).length!==names(item.dest).length || names(p).some(n=>!fs.readFileSync(join(p,n)).equals(fs.readFileSync(join(item.dest,n)))))
+            throw Error('Storage changed during backup. Original preserved.')
+        }
         if(kind==='leveldb') {
           const count=await cleanDB(p,item.keys)
           console.log('Removed '+count+' tracking key'+(count===1?'':'s')+' and checked other records: '+p)
           continue
         }
-        if(dir) fs.rmSync(p,{recursive:true})
+        if(kind==='Empty app folder') fs.rmdirSync(p)
+        else if(dir) fs.rmSync(p,{recursive:true})
         else fs.unlinkSync(p)
         if(exists(p)) throw Error('Removal failed: '+p)
       }
+      for(const d of item.prune||[]) if(exists(d)&&safe(d)&&!names(d).length) fs.rmdirSync(d)
       console.log('Removed '+p)
     } catch(e) {errors++;console.error('Skipped '+p+' | '+e.message)}
   }
@@ -369,7 +584,7 @@ function indicators(items) {
       if(kind==='indicator'||kind==='Desktop bundle') inspect(p)
       if(kind==='desktop install') inspect(join(p,'resources','app.asar'))
       if(kind==='leveldb') for(const k of keys) found.add(trackingFamily(k))
-      if(kind==='cache' && /^(Network|Cache|Code Cache)$/i.test(basename(p))) walk(p,inspect)
+      if((kind==='cache'||kind==='App data') && /^(Network|Cache|Code Cache)$/i.test(basename(p))) walk(p,inspect)
     } catch(e) {console.warn('Indicator scan incomplete: '+e.message)}
   }
   return [...found]
@@ -377,28 +592,41 @@ function indicators(items) {
 async function main() {
   if(process.platform!=='win32') throw Error('This edition supports Windows only.')
   const {values:o}=parseArgs({options:{
-    scan:{type:'string',multiple:true,default:[]},desktop:{type:'string',multiple:true,default:[]},
+    full:{type:'boolean'},database:{type:'boolean'},stopClaude:{type:'boolean'},
+    protect:{type:'string',multiple:true,default:[]},scan:{type:'string',multiple:true,default:[]},desktop:{type:'string',multiple:true,default:[]},
     config:{type:'string',multiple:true,default:[]},apply:{type:'boolean'},yes:{type:'boolean'}
   }})
   if(o.yes&&!o.apply) throw Error('--yes requires --apply')
-  for(const d of [...o.scan,...o.desktop,...o.config]) {
+  for(const d of [...o.scan,...o.desktop,...o.config,...o.protect]) {
     if(!safe(d)||!fs.statSync(d).isDirectory()||dirname(d)===d) throw Error('Use an absolute local folder, not a drive root or link: '+d)
   }
-  const inventory=win('inventory')
-  const result=await plan(process.env,inventory,o,files=>win('identify',JSON.stringify(files))||[])
+  let result=await scanMachine(o)
+  if(result.blockers.length){
+    console.log('Verified Claude processes:',result.blockers.map(processLabel).join('\n'))
+    if(o.stopClaude && o.apply){
+      if(!o.yes){
+        const rl=createInterface({input:process.stdin,output:process.stdout})
+        try {if((await rl.question('Unsaved work may be lost. Type STOP to close these Claude processes, force if needed and rescan: '))!=='STOP') return}
+        finally {rl.close()}
+      }
+      result=await unlockAndRescan(result,o)
+    }
+  }
   console.log('\nDeClaude | '+(o.apply?'REVIEW BEFORE REMOVAL':'READ-ONLY PREVIEW'))
   for(const {p,kind,dest,keys} of result.items) {
     console.log('  '+(kind==='leveldb'?keyAction(keys):kind)+'  '+p)
-    if(dest) console.log('  Preserve remaining Windows package data in '+dest)
+    if(dest) console.log('  Verified backup required before removal: '+dest)
   }
   const hits=indicators(result.items)
   console.log('Plain-text indicators in targeted data: '+(hits.join(', ')||'none observed'))
   console.log('Matches do not establish execution. Compressed or encrypted data can hide markers.')
   for(const warning of result.warnings) console.warn('Review: '+warning)
   console.log(result.items.length+' actions, '+result.warnings.length+' items for review.')
-  if(inventory.running) console.warn('Close Claude Desktop and Claude Code before cleanup.')
+  if(result.running) console.warn('Close Claude Desktop and Claude Code before cleanup.')
+  if(o.full) console.warn('Full cleanup includes global Claude history, plugins, skills and generated workspaces. These are not backed up.')
+  if(o.database) console.warn('Local Storage removal includes all records after a verified backup.')
   if(!o.apply || !result.items.length) return
-  if(inventory.running) throw Error('Claude is running.')
+  if(result.running) throw Error('Claude is running.')
   if(!o.yes) {
     const rl=createInterface({input:process.stdin,output:process.stdout})
     try {if((await rl.question('Permanent removal, including local sign-in and settings. Type REMOVE to continue: '))!=='REMOVE') return}
@@ -409,5 +637,5 @@ async function main() {
   console.log('Completed with '+errors+' errors. Review any skipped paths above.')
   if(errors) process.exitCode=1
 }
-module.exports={keyAction,indicators,plan,apply,trackerKey,cleanDB,preservePackage,guard,win}
+module.exports={scanMachine,unlockAndRescan,processLabel,keyAction,indicators,plan,apply,trackerKey,cleanDB,preservePackage,guard,win}
 if(require.main===module) main().catch(e=>{console.error(e.message);process.exitCode=1})

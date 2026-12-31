@@ -3,6 +3,10 @@ param(
     [string[]]$ScanRoot = @(),
     [string[]]$DesktopData = @(),
     [string[]]$CodeConfig = @(),
+    [string[]]$ProtectProject = @(),
+    [switch]$Full,
+    [switch]$RemoveLocalStorage,
+    [switch]$StopClaude,
     [switch]$Apply,
     [switch]$Yes
 )
@@ -12,6 +16,10 @@ $arguments = @((Join-Path $PSScriptRoot 'declaude.cjs'))
 foreach ($path in $ScanRoot) { $arguments += @('--scan', (Resolve-Path -LiteralPath $path).ProviderPath) }
 foreach ($path in $DesktopData) { $arguments += @('--desktop', (Resolve-Path -LiteralPath $path).ProviderPath) }
 foreach ($path in $CodeConfig) { $arguments += @('--config', (Resolve-Path -LiteralPath $path).ProviderPath) }
+foreach ($path in $ProtectProject) { $arguments += @('--protect', (Resolve-Path -LiteralPath $path).ProviderPath) }
+if ($Full) { $arguments += '--full' }
+if ($RemoveLocalStorage) { $arguments += '--database' }
+if ($StopClaude) { $arguments += '--stopClaude' }
 if ($Apply) { $arguments += '--apply' }
 if ($Yes) { $arguments += '--yes' }
 & $node @arguments

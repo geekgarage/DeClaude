@@ -35,6 +35,20 @@ If Windows policy blocks downloaded scripts, do not disable it. Review the sourc
 
 To uninstall DeClaude, close the app and delete its extracted folder and ZIP. Keep any separate DeClaude-preserved backups until you have checked their contents.
 
+## Choose the cleanup scope
+
+Both extra options start unchecked. Changing either option clears the preview. Scan again before confirming.
+
+- **Full cleanup** removes the selected global Claude Code profile (including saved conversations, memory, skills, installed plugins, generated skill workspaces and file history) and recognized Desktop session data. These files are not backed up. A project may still reference a Claude plugin after the plugin is removed.
+- **Remove Local Storage** separately backs up the whole selected Claude Desktop LevelDB, verifies its files and then removes the original, including non-tracking records. The backup path appears in the preview and report. This option is independent of Full cleanup. Leave it off to remove only matching live tracking keys.
+- **Protect project folder** in the location picker excludes a local project tree. Project-local .claude directories, Markdown and source files belong with the project. Global .claude/projects stores Claude history and memory. Full cleanup can erase that data even when the actual project is intact. Review paths before deleting.
+
+DeClaude looks for direct references to installed Claude tools in known local project settings. This check is best effort. It cannot infer every dependency, especially those in offline or network projects. Back up any custom work kept in global Claude storage. Generated plugin repositories and skill sandbox checkouts are treated as app data. Add any checkout you want to keep as a protected project.
+
+### Locked files
+
+Save work before choosing **Close Claude and rescan**. DeClaude uses Windows Restart Manager to identify file owners and shows the Claude processes it can close. After confirmation it checks the process identity again, requests a normal exit where available, and forces a stop if needed. Unsaved work may be lost. It rescans the installation paths and presents a new list for review before deletion. Unverified processes and unrelated applications are left running. Close them yourself if a warning identifies one.
+
 ## Screenshots
 
 These screenshots use sample paths and results. Click any image for a larger view.
@@ -75,6 +89,12 @@ Close Claude Desktop, Code terminals and editor sessions using Claude. Back up i
 
 Run the preview again to check leftovers. DeClaude lists a tracking-key action only if the database contains matching live keys. A remaining Local Storage folder is expected. If a database cannot be checked, the scan displays a warning. Warnings require review. A failed operation returns an error and does not roll back earlier actions. Adding `-Yes` to `-Apply` skips the confirmation prompt.
 
+To preview the additional cleanup options from PowerShell, run the following command.
+
+    .\DeClaude.ps1 -Full -RemoveLocalStorage
+
+Use -ProtectProject with local folders to exclude them. Add -Apply to perform the reviewed cleanup. Include -StopClaude with -Apply to allow closing eligible Claude processes and rescanning their paths. The CLI asks for STOP before closing processes and REMOVE before deletion. The -Yes flag skips both prompts.
+
 ## Nonstandard locations
 
 The script checks Windows package registrations, uninstall records, App Paths, named running processes, PATH, the npm prefix, common native install folders, Desktop's downloaded CLI copies and CLAUDE_CONFIG_DIR. For portable installs outside those locations, supply one or more local folders. It does not crawl entire drives.
@@ -94,7 +114,7 @@ Repeat the same options with `-Apply` to clean those locations. ScanRoot recursi
 | Desktop | Removes recognized app binaries, versioned Electron bundles, downloaded Code binaries, profile preferences, cache, cookies, device identifiers, diagnostic and network data. This signs the user out locally. |
 | Windows package | Uses Remove-AppxPackage only for the current user's Claude_pzs8sxrjxfjjc package. Before package removal it copies remaining package files to a timestamped DeClaude-preserved folder in LocalAppData and verifies their SHA-256 hashes. Protect that folder as sensitive. The copy may retain private app data. |
 | Tracking | Checks for readable Umber Finch, Sift and Glistening Summit markers in targeted artifacts. Removes recognized standalone files, bundled app code, cached scripts including s-122.js, Desktop cookies including __ssid, and matching site-specific Local Storage keys. It verifies all other LevelDB keys and values after cleanup. |
-| Preserved | Code projects, history.jsonl, conversation transcripts, file history, workspace source, project settings, CLAUDE.md, Desktop session directories, IndexedDB, uploads, worktrees, and mixed settings containing legacy history. These may retain personal data. Keeping raw files does not guarantee a future app can reopen them. |
+| Preserved in the default mode | Code projects, history.jsonl, conversation transcripts, file history, workspace source, project settings, CLAUDE.md, Desktop session directories, IndexedDB, uploads, worktrees, and mixed settings containing legacy history. These may retain personal data. Keeping raw files does not guarantee a future app can reopen them. |
 
 DeClaude checks for links, nested project markers and common source formats before removing directories. It skips ambiguous paths. Keep user-created files outside installation and cache folders. No filename heuristic can recognize every user file stored inside an application bundle. Do not change files while cleanup is running.
 

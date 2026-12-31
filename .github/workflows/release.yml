@@ -12,10 +12,23 @@ permissions:
 jobs:
   package:
     runs-on: windows-latest
+    outputs:
+      launcher: ${{ steps.launcher.outputs.artifact-id }}
+      mode: ${{ steps.mode.outputs.mode }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Check release configuration
+        id: mode
+        env:
+          MODE: ${{ vars.DECLAUDE_SIGNING }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag does not match package version' }
+          if (!$env:MODE) { $env:MODE = 'unsigned' }
+          if ($env:MODE -cnotin 'unsigned','signpath') { throw 'Unrecognized signing mode' }
+          "mode=$env:MODE" >> $env:GITHUB_OUTPUT
       - uses: actions/setup-node@v6
         with:
           node-version: 24
@@ -29,10 +42,16 @@ jobs:
       - name: Test the packaged app
         run: |
           Expand-Archive dist/DeClaude-Windows-x64.zip -DestinationPath unpacked
-          Set-Location unpacked/DeClaude
-          .\runtime\node.exe --test test.cjs
+          .\unpacked\DeClaude\runtime\node.exe --test unpacked/DeClaude/test.cjs
           if ($LASTEXITCODE) { exit 1 }
-          powershell.exe -STA -NoProfile -File .\Desktop.ps1 -SmokeTest
+          .\scripts\test-launcher.ps1 -Folder unpacked/DeClaude
+      - uses: actions/upload-artifact@v7
+        id: launcher
+        with:
+          name: unsigned-launcher
+          path: unpacked/DeClaude/DeClaude.exe
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         with:
           name: windows-release
@@ -42,23 +61,100 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+  sign:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.package.outputs.mode == 'signpath'
     needs: package
+    runs-on: windows-latest
+    environment: signpath
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-release
+          path: package
+      - name: Submit only DeClaude.exe and wait for SignPath approval
+        uses: SignPath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_SLUG }}
+          github-artifact-id: ${{ needs.package.outputs.launcher }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 10800
+          output-artifact-directory: signed
+      - name: Verify the publisher and recheck the finished package
+        env:
+          PUBLISHER: ${{ vars.SIGNPATH_PUBLISHER }}
+        run: |
+          $exe = (Resolve-Path signed/DeClaude.exe).Path
+          $sig = Get-AuthenticodeSignature -LiteralPath $exe
+          if (!$env:PUBLISHER -or $sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.Subject -ne $env:PUBLISHER) {
+            throw 'Missing timestamp, unexpected signer or invalid signature'
+          }
+          $zip = [IO.Compression.ZipFile]::Open((Resolve-Path package/dist/DeClaude-Windows-x64.zip).Path, 'Update')
+          try {
+            $zip.GetEntry('DeClaude/DeClaude.exe').Delete()
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $exe, 'DeClaude/DeClaude.exe')
+          } finally { $zip.Dispose() }
+          python scripts/release.py --verify package/dist/DeClaude-Windows-x64.zip
+          if ($LASTEXITCODE) { exit 1 }
+          Expand-Archive package/dist/DeClaude-Windows-x64.zip -DestinationPath verified
+          if ((Get-FileHash verified/DeClaude/DeClaude.exe).Hash -ne (Get-FileHash $exe).Hash) { throw 'Launcher mismatch' }
+          .\scripts\test-launcher.ps1 -Folder verified/DeClaude
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-release
+          path: |
+            package/dist/DeClaude-Windows-x64.zip
+            package/LICENSE
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [package, sign]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+        needs.package.result == 'success' &&
+        ((needs.package.outputs.mode == 'unsigned' && needs.sign.result == 'skipped') ||
+         (needs.package.outputs.mode == 'signpath' && needs.sign.result == 'success')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: windows-release
-      - name: Publish the tested archive and standalone license
+          name: ${{ needs.sign.result == 'success' && 'signed-release' || 'windows-release' }}
+      - name: Publish verified ZIP and standalone license
         env:
           GH_TOKEN: ${{ github.token }}
+          MODE: ${{ needs.package.outputs.mode }}
         run: |
           set -eu
           zip=dist/DeClaude-Windows-x64.zip
           test -s LICENSE
           test -s "$zip"
           hash=$(sha256sum "$zip" | cut -d ' ' -f1)
-          gh release create "$GITHUB_REF_NAME" "$zip" LICENSE --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "DeClaude $GITHUB_REF_NAME for Windows" --notes "Extract the Windows ZIP and run Start DeClaude.cmd. Includes DeClaude's MIT license and third-party notices. ZIP SHA-256: $hash"
+          status="Unsigned build. SignPath signing is not enabled for this release."
+          if [ "$MODE" = signpath ]; then
+            status="DeClaude.exe only. Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/)."
+          fi
+          base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME"
+          cat > notes.md <<EOF
+          Extract **DeClaude-Windows-x64.zip** and run **DeClaude.exe**. Keep the entire folder together. The compiled launcher checks bundled files before opening the read-only preview.
+
+          DeClaude removes selected local Claude Desktop and Claude Code components, including recognized traces of Umber Finch, Sift and Glistening Summit. Review the selected paths before confirming permanent removal. To uninstall DeClaude, close it and delete its folder.
+
+          **Signing status** — $status
+
+          [Code signing policy]($base/CODE_SIGNING.md) · [Privacy policy]($base/PRIVACY.md)
+
+          ZIP SHA-256: $hash
+          EOF
+          gh release create "$GITHUB_REF_NAME" "$zip" LICENSE --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "DeClaude $GITHUB_REF_NAME for Windows" --notes-file notes.md

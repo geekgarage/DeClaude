@@ -1,0 +1,19 @@
+# Privacy policy
+
+DeClaude scans and cleans files on the local Windows account. The application does not send scan results, filenames, account identifiers, credentials or conversation contents to GeekGarage, SignPath or an analytics service. It has no built-in telemetry, crash reporting or update checks.
+
+## Local access
+
+DeClaude reads installation locations, process information, application registrations, file metadata and selected Claude files to identify cleanup actions. It checks selected application storage for tracking markers. The interface displays local paths and warnings. Reports can reveal usernames or private folder names. Redact them before sharing screenshots or issue reports.
+
+The portable launcher reads the packaged files to verify their integrity. DeClaude may delete selected credentials and settings. Before removing a Windows package with remaining local data, it saves a verified copy under the user's LocalAppData folder in a DeClaude-preserved directory. This copy may contain sensitive files. It stays there until you remove it. Secure the copy and check that important work is safe before deleting it.
+
+## Other services
+
+Downloading the release uses [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). Source installation and builds may contact npm and Node.js. Windows may independently contact Microsoft or certificate providers for app reputation, security or certificate checks. DeClaude does not send scan data to these services. Signing services are used at build time only, if enabled.
+
+## Removing DeClaude
+
+Close the app and delete its extracted directory and downloaded archive. No DeClaude service, startup task or system-wide runtime installation is needed for the portable build. Preserved backups are separate. Removing DeClaude does not undo a cleanup.
+
+Questions can be raised through [GitHub issues](https://github.com/geekgarage/DeClaude/issues). Do not publish private data.

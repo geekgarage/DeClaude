@@ -2,6 +2,8 @@
 import argparse
 import hashlib
 import json
+import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -12,7 +14,7 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = json.loads((ROOT / "scripts/licenses.json").read_text())
 PREFIX = "DeClaude/"
-FILES = ["LICENSE", "README.md", "Start DeClaude.cmd", "Desktop.ps1", "Desktop.xaml",
+FILES = ["LICENSE", "README.md", "CODE_SIGNING.md", "PRIVACY.md", "Desktop.ps1", "Desktop.xaml",
          "DeClaude.ps1", "windows.ps1", "declaude.cjs", "desktop.cjs", "package.json",
          "package-lock.json", "test.cjs"]
 
@@ -37,7 +39,7 @@ def verify(filename):
 
         if len(set(archive.namelist())) != len(archive.namelist()) or archive.testzip():
             raise ValueError("Duplicate or corrupt ZIP entries")
-        for name in FILES + ["runtime/node.exe"]:
+        for name in FILES + ["runtime/node.exe", "DeClaude.exe"]:
             if archive.getinfo(PREFIX + name).file_size == 0:
                 raise ValueError("Empty file: " + name)
         if json.loads(read("package.json")).get("license") != "MIT":
@@ -58,6 +60,28 @@ def verify(filename):
                 raise ValueError("Notice changed: " + name)
         print(f"Verified {len(required)} license files for DeClaude, Node.js, "
               f"{len(packages)} npm packages and bundled native libraries.")
+
+
+def compile_launcher(stage, archive):
+    version = json.loads((stage / "package.json").read_bytes())["version"]
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError("Expected a numeric three-part release version")
+    info = stage / "Version.cs"
+    info.write_text("using System.Reflection;\n" + "".join(
+        f'[assembly: Assembly{key}("{version}.0")]\n'
+        for key in ("Version", "FileVersion", "InformationalVersion")), encoding="ascii")
+    manifest = stage / "Payload.txt"
+    names = sorted(n for n in archive.namelist() if
+                   n.startswith(PREFIX + "node_modules/") or
+                   n.endswith((".ps1", ".cjs", ".xaml", ".exe", "package.json")))
+    manifest.write_text("".join(digest(archive.read(n)) + " " + n[len(PREFIX):] + "\n"
+                                for n in names), encoding="utf-8")
+    compiler = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    subprocess.run([compiler, "/nologo", "/target:winexe", "/platform:x64", "/optimize+",
+                    "/reference:System.Windows.Forms.dll", "/resource:Payload.txt,Payload",
+                    "/out:DeClaude.exe", ROOT / "launcher/DeClaude.cs", info.resolve()],
+                   cwd=stage, check=True)
+    archive.write(stage / "DeClaude.exe", PREFIX + "DeClaude.exe")
 
 
 def build(output, runtime):
@@ -88,6 +112,8 @@ def build(output, runtime):
             with zipfile.ZipFile(runtime) as node:
                 for name in ("node.exe", "LICENSE"):
                     archive.writestr(PREFIX + "runtime/" + name, node.read(folder + "/" + name))
+        with zipfile.ZipFile(candidate, 'a', zipfile.ZIP_DEFLATED) as archive:
+            compile_launcher(stage, archive)
         verify(candidate)
         candidate.replace(output)
 

@@ -18,7 +18,9 @@ Scanning alone changes nothing. A match does not prove that spyware ran or sent 
 
 ## Windows app
 
-Download **DeClaude-Windows-x64.zip** from [Releases](https://github.com/geekgarage/DeClaude/releases/latest). Extract the entire folder and double-click **Start DeClaude.cmd**. The portable Windows x64 package includes Node.js and the required modules. It uses Windows PowerShell and WPF. No separate npm installation is needed for the GUI.
+[Code signing policy](CODE_SIGNING.md) | [Privacy policy](PRIVACY.md)
+
+Download **DeClaude-Windows-x64.zip** from [Releases](https://github.com/geekgarage/DeClaude/releases/latest). Extract the entire folder and double-click **DeClaude.exe**. The portable Windows x64 package includes Node.js and the required modules. It uses Windows PowerShell and WPF. No separate npm installation is needed for the GUI.
 
 1. Choose **Scan this PC**. Use **Add folder** for additional installation locations or moved profiles.
 2. Review paths, warnings and indicator matches. Eligible actions start checked. Clear any you want to keep. A Windows app uninstall can affect its whole package, including unchecked package data. Remaining package files are backed up before removal.
@@ -27,7 +29,9 @@ Download **DeClaude-Windows-x64.zip** from [Releases](https://github.com/geekgar
 
 ![DeClaude Windows interface](docs/desktop.png)
 
-The launcher is unsigned. If Windows policy blocks downloaded scripts, do not disable it. Review the source and use an approved installation method. For troubleshooting, run Windows PowerShell in the extracted folder and enter `.\Desktop.ps1` to see startup errors.
+The launcher is unsigned. SignPath signing is not enabled. If Windows policy blocks downloaded scripts, do not disable it. Review the source and use an approved installation method. For troubleshooting, run Windows PowerShell in the extracted folder and enter `.\Desktop.ps1` to see startup errors.
+
+To uninstall DeClaude, close the app and delete its extracted folder and ZIP. Keep any separate DeClaude-preserved backups until you have checked their contents.
 
 ## Screenshots
 
@@ -59,7 +63,7 @@ npm.cmd ci --ignore-scripts --no-audit --no-fund
 .\DeClaude.ps1
 ```
 
-After installing the dependencies, double-click **Start DeClaude.cmd** to use the GUI from source. The first command downloads the locked dependencies from npm, including the native LevelDB library. The scan and cleanup run locally. Use a standard Windows account. Leave security policy in place if Windows blocks a script and review it with your administrator.
+After installing the dependencies, run `.\Desktop.ps1` in Windows PowerShell to use the GUI from source. The first command downloads the locked dependencies from npm, including the native LevelDB library. The scan and cleanup run locally. Use a standard Windows account. Leave security policy in place if Windows blocks a script and review it with your administrator.
 
 Close Claude Desktop, Code terminals and editor sessions using Claude. Back up important work before permanently deleting files. Review each path. When ready, run the following command and type **REMOVE** at the prompt.
 
@@ -100,7 +104,7 @@ A string match does not establish that a component ran or transmitted data. Comp
 npm.cmd test
 ```
 
-Tests use temporary directories, synthetic installation data and a real disposable LevelDB. Windows package removal is mocked. The tests never uninstall a real package. The launcher passes options to declaude.cjs. windows.ps1 provides Windows inventory, executable identification and package removal. The lockfile pins dependency versions.
+Tests use temporary directories, synthetic installation data and a real disposable LevelDB. Windows package removal is mocked. The tests never uninstall a real package. The PowerShell command-line launcher passes options to declaude.cjs. windows.ps1 provides Windows inventory, executable identification and package removal. The lockfile pins dependency versions.
 
 Related documentation includes [Claude Code setup and uninstall](https://code.claude.com/docs/en/setup) and [Microsoft's Windows package removal reference](https://learn.microsoft.com/powershell/module/appx/remove-appxpackage).
 

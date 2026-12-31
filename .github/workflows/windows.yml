@@ -23,3 +23,5 @@ jobs:
       - run: npm test
       - name: Check preview launcher
         run: .\DeClaude.ps1
+      - name: Check desktop preview and selection
+        run: powershell.exe -NoProfile -STA -File .\Desktop.ps1 -SmokeTest

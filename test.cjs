@@ -119,3 +119,10 @@ test('nested manifest and project source under custom scan root are retained',t=
   put(join(root,'apps','a','node_modules','@anthropic-ai','claude-code','package.json'),'{"name":"@anthropic-ai/claude-code"}')
   assert.equal(scan().items.length,0)
 })
+test('desktop cleanup accepts only reviewed IDs and preserves plan order',()=>{
+  const {select}=require('./desktop.cjs')
+  const rows=[{p:'one'},{p:'two'},{p:'three'}]
+  for(const ids of [[3],[-1],[0,0],['0'],[],[1.2],null]) assert.throws(()=>select(rows,{ids,confirm:'REMOVE'}))
+  assert.throws(()=>select(rows,{ids:[1]}))
+  assert.deepEqual(select(rows,{ids:[2,0],confirm:'REMOVE'}),[rows[0],rows[2]])
+})

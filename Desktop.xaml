@@ -1,0 +1,94 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="DeClaude" Width="1010" Height="685" MinWidth="850" MinHeight="570" WindowStartupLocation="CenterScreen"
+ FontFamily="Segoe UI" FontSize="14" Background="#F4F6F8" Foreground="#162C37" UseLayoutRounding="True">
+ <Window.Resources>
+  <Style TargetType="Button">
+   <Setter Property="Background" Value="#E3E9EE"/><Setter Property="Foreground" Value="#203B46"/>
+   <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Padding" Value="17,10"/>
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="Button">
+     <Border Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value=".83"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".4"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value></Setter>
+  </Style>
+  <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style>
+ </Window.Resources>
+ <Grid Background="#F4F6F8">
+  <Grid.ColumnDefinitions><ColumnDefinition Width="235"/><ColumnDefinition/></Grid.ColumnDefinitions>
+  <Border Background="#112E36" Padding="21,25">
+   <DockPanel TextElement.Foreground="#F4FFFF">
+    <StackPanel DockPanel.Dock="Top">
+     <StackPanel Orientation="Horizontal">
+      <Border Width="34" Height="34" Background="#87E5C5" CornerRadius="10">
+       <Path Data="M6,9 L13,16 L24,3 M6,22 L24,22" Stroke="#102E36" StrokeThickness="3" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <TextBlock Text="DeClaude" FontWeight="SemiBold" FontSize="24" Margin="10,0,0,0"/>
+     </StackPanel>
+     <TextBlock Text="SCAN LOCATIONS" Foreground="#8AB6B8" FontWeight="Bold" FontSize="11" Margin="0,40,0,12"/>
+     <TextBlock Text="Standard locations" FontWeight="SemiBold"/>
+     <TextBlock Text="Claude Desktop, Claude Code, Windows apps and PATH" Foreground="#BBD1D4" FontSize="13" Margin="0,5,0,20"/>
+     <ComboBox Name="FolderType" SelectedIndex="0" Padding="7" Foreground="#142E38" Background="White">
+      <ComboBoxItem Content="Installation folder"/><ComboBoxItem Content="Desktop profile"/><ComboBoxItem Content="Code settings folder"/>
+     </ComboBox>
+     <Button Name="AddFolder" Content="+  Add folder" Background="#27505A" Foreground="White" Margin="0,8,0,10"/>
+    </StackPanel>
+    <StackPanel DockPanel.Dock="Bottom">
+     <Button Name="RemoveFolder" Content="Remove location" FontSize="12" Background="#27505A" Foreground="White" Visibility="Collapsed"/>
+     <Border Background="#31525B" Height="1" Margin="0,20,0,16"/>
+     <TextBlock Text="Kept by default" FontWeight="SemiBold" Foreground="#87E5C5"/>
+     <TextBlock Text="Projects, source code and conversation history" Foreground="#C5D8DB" FontSize="13" Margin="0,5,0,0"/>
+    </StackPanel>
+    <ListBox Name="Folders" Background="Transparent" BorderThickness="0" Foreground="White" FontSize="12" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+     <ListBox.ItemTemplate><DataTemplate><StackPanel Margin="0,4"><TextBlock Text="{Binding label}" Foreground="#87E5C5"/><TextBlock Text="{Binding p}" TextWrapping="Wrap" Width="167" ToolTip="{Binding p}"/></StackPanel></DataTemplate></ListBox.ItemTemplate>
+    </ListBox>
+   </DockPanel>
+  </Border>
+  <Grid Grid.Column="1" Margin="27,24">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <DockPanel>
+    <Button Name="Scan" DockPanel.Dock="Right" VerticalAlignment="Center" Background="#006F62" Foreground="White" Content="Scan this PC" MinWidth="126"/>
+    <StackPanel Margin="0,0,10,0">
+     <TextBlock Name="Heading" Text="Claude cleanup" FontSize="26" FontWeight="SemiBold"/>
+     <TextBlock Name="Status" Text="Start with a read-only scan of this Windows account." Foreground="#516675" Margin="0,5,0,0"/>
+    </StackPanel>
+   </DockPanel>
+   <ProgressBar Name="Progress" Grid.Row="1" Height="3" Margin="0,14" Visibility="Hidden" Foreground="#067868"/>
+   <Border Grid.Row="2" Background="White" CornerRadius="10" BorderBrush="#DBE3E8" BorderThickness="1" Padding="16">
+    <Grid>
+     <StackPanel Name="Intro" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="420">
+      <Border Background="#E2F5EF" Width="76" Height="76" CornerRadius="38">
+       <Canvas Width="36" Height="36"><Ellipse Width="26" Height="26" Stroke="#007465" StrokeThickness="3"/><Line X1="22" Y1="22" X2="33" Y2="33" Stroke="#007465" StrokeThickness="4" StrokeEndLineCap="Round"/></Canvas>
+      </Border>
+      <TextBlock Text="Find Claude files and settings" TextAlignment="Center" FontWeight="SemiBold" FontSize="21" Margin="0,17,0,9"/>
+      <TextBlock Text="Check installed apps, caches and tracking indicators. Review each path and choose what to remove." TextAlignment="Center" Foreground="#536978" LineHeight="22"/>
+      <TextBlock Text="Installed somewhere else? Add a folder on the left." TextAlignment="Center" Margin="0,22,0,0" FontSize="13" Foreground="#536978"/>
+     </StackPanel>
+     <DockPanel Name="Review" Visibility="Collapsed">
+      <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+       <Button Name="Toggle" DockPanel.Dock="Right" Content="Clear selection" Padding="10,5" FontSize="12"/>
+       <TextBlock Name="Count" FontWeight="SemiBold" VerticalAlignment="Center"/>
+      </DockPanel>
+      <ListBox Name="Results" Background="White" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="False">
+       <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="0,1"/></Style></ListBox.ItemContainerStyle>
+      </ListBox>
+     </DockPanel>
+     <TextBox Name="Report" Visibility="Collapsed" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0" VerticalScrollBarVisibility="Auto" FontSize="13" Foreground="#253F4C"/>
+    </Grid>
+   </Border>
+   <DockPanel Grid.Row="3" Margin="0,15,0,14">
+    <Button Name="Warnings" DockPanel.Dock="Right" Visibility="Collapsed" Padding="12,7" Margin="8,0,0,0" Background="#FFEAC5" Foreground="#734C00"/>
+    <TextBlock Name="Indicators" Text="Checks for Umber Finch, Sift and Glistening Summit." FontSize="13" Foreground="#496572" VerticalAlignment="Center"/>
+   </DockPanel>
+   <DockPanel Grid.Row="4">
+    <Button Name="Clean" Content="Review removal" IsEnabled="False" DockPanel.Dock="Right" Background="#B13B32" Foreground="White" Margin="14,0,0,0"/>
+    <TextBlock Name="Note" Text="Nothing is removed until you confirm." VerticalAlignment="Center" FontSize="13" Foreground="#516675"/>
+   </DockPanel>
+  </Grid>
+ </Grid>
+</Window>

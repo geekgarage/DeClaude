@@ -2,11 +2,24 @@
 
 [![Windows tests](https://github.com/geekgarage/DeClaude/actions/workflows/windows.yml/badge.svg)](https://github.com/geekgarage/DeClaude/actions/workflows/windows.yml)
 
-[Download ZIP](https://github.com/geekgarage/DeClaude/archive/refs/heads/main.zip) · [Contributing](CONTRIBUTING.md)
+[Download Windows app](https://github.com/geekgarage/DeClaude/releases/latest/download/DeClaude-Windows-x64.zip) � [Source ZIP](https://github.com/geekgarage/DeClaude/archive/refs/heads/main.zip) · [Contributing](CONTRIBUTING.md)
 
 DeClaude is a Windows utility for removing Claude Desktop and Claude Code from the current user's environment. **Running it without flags only previews the cleanup.** It does not need an Anthropic account or upload scan results.
 
-## Quick start
+## Windows app
+
+Download **DeClaude-Windows-x64.zip** from [Releases](https://github.com/geekgarage/DeClaude/releases/latest). Extract the entire folder and double-click **Start DeClaude.cmd**. The portable Windows x64 package includes Node.js and the required modules. It uses Windows PowerShell and WPF. No separate npm installation is needed for the GUI.
+
+1. Choose **Scan this PC**. Use **Add folder** for additional installation locations or moved profiles.
+2. Review paths, warnings and indicator matches. Eligible actions start checked. Clear any you want to keep. A Windows app uninstall can affect its whole package, including unchecked package data. Remaining package files are backed up before removal.
+3. Close running Claude apps and scan again if prompted. Back up important work. Choose **Review removal** and confirm only if you accept permanent deletion.
+4. Read the report and scan again. Closing a preview cancels it. A cleanup already in progress cannot be canceled.
+
+![DeClaude Windows interface](docs/desktop.png)
+
+The launcher is unsigned. If Windows policy blocks downloaded scripts, do not disable it. Review the source and use an approved installation method. For troubleshooting, run Windows PowerShell in the extracted folder and enter `.\Desktop.ps1` to see startup errors.
+
+## Source setup and command line
 
 Use Windows 10 or 11, PowerShell, and Node.js 22.13 or newer with npm. Windows x64 is the tested platform. Extract the entire ZIP into its own directory. Open PowerShell in the folder containing DeClaude.ps1 and run these commands.
 
@@ -15,7 +28,7 @@ npm.cmd ci --ignore-scripts --no-audit --no-fund
 .\DeClaude.ps1
 ```
 
-The first command downloads the locked dependencies from npm, including the native LevelDB library. The scan and cleanup run locally. Use a standard Windows account. Leave security policy in place if Windows blocks a script and review it with your administrator.
+After installing the dependencies, double-click **Start DeClaude.cmd** to use the GUI from source. The first command downloads the locked dependencies from npm, including the native LevelDB library. The scan and cleanup run locally. Use a standard Windows account. Leave security policy in place if Windows blocks a script and review it with your administrator.
 
 Close Claude Desktop, Code terminals and editor sessions using Claude. Back up important work before permanently deleting files. Review each path. When ready, run the following command and type **REMOVE** at the prompt.
 

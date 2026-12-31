@@ -1,0 +1,229 @@
+param([switch]$SmokeTest)
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName PresentationFramework, System.Windows.Forms
+$script:worker=$null
+$script:phase='idle'
+$script:boxes=@()
+$script:response=$null
+function Show-Problem([string]$message) {
+    [void][Windows.MessageBox]::Show($message,'DeClaude','OK','Warning')
+}
+try {
+    $node=Join-Path $PSScriptRoot 'runtime\node.exe'
+    if (!(Test-Path -LiteralPath $node)) { $node=(Get-Command node.exe -CommandType Application | Select-Object -First 1).Source }
+    if (!(Test-Path -LiteralPath "$PSScriptRoot\node_modules\classic-level")) { throw 'Dependencies are missing. Use the portable ZIP or follow the README setup instructions.' }
+    $window=[Windows.Markup.XamlReader]::Parse([IO.File]::ReadAllText("$PSScriptRoot\Desktop.xaml"))
+    $ui=@{}
+    foreach ($name in 'Scan','AddFolder','RemoveFolder','Folders','FolderType','Heading','Status','Intro','Review','Progress','Toggle','Report','Count','Results','Warnings','Indicators','Clean','Note') {
+        $ui[$name]=$window.FindName($name)
+        if (!$ui[$name]) { throw "Missing control $name" }
+    }
+} catch { if($SmokeTest){throw}; Show-Problem $_.Exception.Message; exit 1 }
+$timer=New-Object Windows.Threading.DispatcherTimer
+$timer.Interval=[TimeSpan]::FromMilliseconds(150)
+function Stop-Preview {
+    $timer.Stop()
+    if($script:worker) {
+        try { $script:worker.StandardInput.Close() } catch {}
+        $script:worker.Dispose()
+        $script:worker=$null
+    }
+}
+function Set-Phase($value) {
+    $script:phase=$value
+    $busy=$value -in 'scanning','applying'
+    foreach($key in 'Scan','AddFolder','RemoveFolder','FolderType','Folders','Toggle','Results') { $ui[$key].IsEnabled=!$busy }
+    $ui.Progress.IsIndeterminate=$busy
+    $ui.Progress.Visibility=if($busy){'Visible'}else{'Hidden'}
+    $ui.Clean.IsEnabled=$false
+}
+function Reset-View {
+    Stop-Preview
+    Set-Phase 'idle'
+    $ui.Intro.Visibility='Visible'
+    $ui.Review.Visibility=$ui.Report.Visibility=$ui.Warnings.Visibility='Collapsed'
+    $ui.Results.Items.Clear()
+    $script:boxes=@()
+    $script:response=$null
+    $ui.Heading.Text='Claude cleanup'
+    $ui.Status.Text='Start with a read-only scan of this Windows account.'
+    $ui.Indicators.Text='Checks for Umber Finch, Sift and Glistening Summit.'
+    $ui.Note.Text='Nothing is removed until you confirm.'
+    $ui.Scan.Content='Scan this PC'
+}
+function Update-Selection {
+    $n=@($script:boxes | Where-Object IsChecked).Count
+    $ui.Count.Text="$n of $($script:boxes.Count) actions selected"
+    $ui.Toggle.Content=if($n){'Clear selection'}else{'Select all'}
+    $ui.Clean.IsEnabled=($script:phase -eq 'ready' -and $n -gt 0 -and !$script:response.running)
+}
+function Show-Preview($data) {
+    $script:response=$data
+    Set-Phase 'ready'
+    $ui.Scan.Content='Scan again'
+    $ui.Intro.Visibility='Collapsed'
+    $ui.Review.Visibility='Visible'
+    $ui.Heading.Text='Review scan results'
+    $ui.Status.Text='Uncheck anything you want to keep. No changes made.'
+    $ui.Note.Text='Removal is permanent. Settings and saved sign-ins may be cleared.'
+    if($data.running) { $ui.Note.Text='Close Claude Desktop and Claude Code, then scan again.' }
+    if(!$data.items.Count) { $ui.Status.Text='No eligible cleanup actions found.' }
+    $ui.Indicators.Text=if($data.hits.Count){'Text matches: '+($data.hits -join ', ')+'. A match does not prove execution.'}else{'No readable tracking markers found in the inspected data.'}
+    if($data.warnings.Count){
+        $ui.Warnings.Content="View warnings ($($data.warnings.Count))"
+        $ui.Warnings.Visibility='Visible'
+    }
+    $script:boxes=@(foreach($row in $data.items) {
+        $box=New-Object Windows.Controls.CheckBox
+        $box.Tag=$row.id
+        $box.Margin='4,6,6,6'
+        $box.HorizontalContentAlignment='Stretch'
+        $box.VerticalContentAlignment='Top'
+        $box.IsChecked=$true
+        $panel=New-Object Windows.Controls.StackPanel
+        $panel.Margin='7,0,0,0'
+        $title=New-Object Windows.Controls.TextBlock
+        $title.Text="$($row.category)   /   $($row.detail)"
+        $title.FontWeight='SemiBold'
+        $title.Foreground='#175E59'
+        $title.TextWrapping='Wrap'
+        $pathText=New-Object Windows.Controls.TextBlock
+        $pathText.Text=$row.p
+        $pathText.TextWrapping='Wrap'
+        $pathText.FontSize=13
+        $pathText.Foreground='#425969'
+        $pathText.Margin='0,3,0,0'
+        [void]$panel.Children.Add($title)
+        [void]$panel.Children.Add($pathText)
+        $box.Content=$panel
+        $box.Add_Click({Update-Selection})
+        [void]$ui.Results.Items.Add($box)
+        $box
+    })
+    Update-Selection
+}
+function Show-Report($heading,$summary,$details) {
+    Stop-Preview
+    Set-Phase 'finished'
+    $ui.Heading.Text=$heading
+    $ui.Status.Text=$summary
+    $ui.Intro.Visibility=$ui.Review.Visibility='Collapsed'
+    $ui.Report.Visibility='Visible'
+    $ui.Report.Text=$details -join [Environment]::NewLine
+    $ui.Report.ScrollToHome()
+    $ui.Scan.Content='Scan again'
+    $ui.Note.Text='Run a fresh scan to check remaining items.'
+}
+function Send-Request($request) {
+    $bytes=[Text.Encoding]::UTF8.GetBytes(($request | ConvertTo-Json -Compress -Depth 5))
+    $script:worker.StandardInput.WriteLine([Convert]::ToBase64String($bytes))
+    $script:pending=$script:worker.StandardOutput.ReadLineAsync()
+    $timer.Start()
+}
+function Start-Preview {
+    Reset-View
+    Set-Phase 'scanning'
+    $ui.Status.Text='Scanning local files and Windows registrations...'
+    $info=New-Object Diagnostics.ProcessStartInfo
+    $info.FileName=$node
+    $info.WorkingDirectory=$PSScriptRoot
+    $info.Arguments='desktop.cjs'
+    $info.UseShellExecute=$false
+    $info.CreateNoWindow=$true
+    $info.RedirectStandardInput=$info.RedirectStandardOutput=$info.RedirectStandardError=$true
+    $info.StandardOutputEncoding=$info.StandardErrorEncoding=[Text.Encoding]::UTF8
+    $script:worker=New-Object Diagnostics.Process
+    $script:worker.StartInfo=$info
+    [void]$script:worker.Start()
+    $script:errTask=$script:worker.StandardError.ReadToEndAsync()
+    Send-Request @{action='scan';folders=@($ui.Folders.Items)}
+}
+function Read-Response {
+    if(!$script:pending.IsCompleted){return}
+    $timer.Stop()
+    $line=$script:pending.GetAwaiter().GetResult()
+    if(!$line){ throw ('The scan engine stopped. '+$script:errTask.GetAwaiter().GetResult()) }
+    $data=$line | ConvertFrom-Json
+    if($data.state -eq 'ready'){ Show-Preview $data }
+    elseif($data.state -eq 'done'){
+        Show-Report 'Cleanup report' "Finished with $($data.errors) errors. Review the details below." $data.log
+    }else{throw 'Unexpected response from scan engine.'}
+}
+$timer.Add_Tick({try{Read-Response}catch{Show-Report 'Unable to finish' 'Review the message below.' $_.Exception.Message}})
+$ui.Scan.Add_Click({try{Start-Preview}catch{Show-Report 'Scan unavailable' 'Review the message below.' $_.Exception.Message}})
+$ui.Toggle.Add_Click({
+    $value=$ui.Toggle.Content -eq 'Select all'
+    foreach($box in $script:boxes){$box.IsChecked=$value}
+    Update-Selection
+})
+$ui.AddFolder.Add_Click({
+    $picker=New-Object Windows.Forms.FolderBrowserDialog
+    $picker.ShowNewFolderButton=$false
+    $picker.Description='Choose a local folder for '+$ui.FolderType.Text
+    try {
+        if($picker.ShowDialog() -eq 'OK'){
+            $kind=@('scan','desktop','config')[$ui.FolderType.SelectedIndex]
+            if(@($ui.Folders.Items | Where-Object { $_.p -eq $picker.SelectedPath }).Count){return}
+            [void]$ui.Folders.Items.Add([pscustomobject]@{type=$kind;p=$picker.SelectedPath;label=$ui.FolderType.Text})
+            $ui.Folders.SelectedIndex=$ui.Folders.Items.Count-1
+            $ui.RemoveFolder.Visibility='Visible'
+            Reset-View
+        }
+    } finally { $picker.Dispose() }
+})
+$ui.RemoveFolder.Add_Click({
+    if($ui.Folders.SelectedIndex -ge 0){
+        $ui.Folders.Items.RemoveAt($ui.Folders.SelectedIndex)
+        if(!$ui.Folders.Items.Count){$ui.RemoveFolder.Visibility='Collapsed'}else{$ui.Folders.SelectedIndex=0}
+        Reset-View
+    }
+})
+$ui.Warnings.Add_Click({
+    $dialog=New-Object Windows.Window
+    $dialog.Owner=$window
+    $dialog.Title='DeClaude | Scan warnings'
+    $dialog.WindowStartupLocation='CenterOwner'
+    $dialog.Width=630
+    $dialog.Height=370
+    $text=New-Object Windows.Controls.TextBox
+    $text.IsReadOnly=$true
+    $text.TextWrapping='Wrap'
+    $text.VerticalScrollBarVisibility='Auto'
+    $text.Padding='15'
+    $text.Text=$script:response.warnings -join ([Environment]::NewLine*2)
+    $dialog.Content=$text
+    [void]$dialog.ShowDialog()
+})
+$ui.Clean.Add_Click({
+    $ids=@($script:boxes | Where-Object IsChecked | ForEach-Object {$_.Tag})
+    if(!$ids.Count -or $script:phase -ne 'ready'){return}
+    $summary=($script:response.items | Where-Object {$_.id -in $ids} | Group-Object category | ForEach-Object {"$($_.Name)  ($($_.Count))"}) -join [Environment]::NewLine
+    $msg="Apply $($ids.Count) selected actions?"+[Environment]::NewLine*2+$summary+[Environment]::NewLine*2+'Deletion is permanent. You may lose local settings and sign-ins. Back up important work first.'
+    if([Windows.MessageBox]::Show($window,$msg,'Confirm cleanup','YesNo','Warning','No') -ne 'Yes'){return}
+    try {
+        Set-Phase 'applying'
+        $ui.Heading.Text='Cleaning selected items'
+        $ui.Status.Text='Keep this window open until the report appears.'
+        Send-Request @{confirm='REMOVE';ids=$ids}
+    } catch {Show-Report 'Cleanup interrupted' 'Scan again to verify changes.' $_.Exception.Message}
+})
+$window.Add_Closing({param($sender,$eventArgs)
+    if($script:phase -eq 'applying'){$eventArgs.Cancel=$true;return}
+    Stop-Preview
+})
+if($SmokeTest){
+    try{
+        [void]$ui.Folders.Items.Add([pscustomobject]@{type='scan';p=$PSScriptRoot;label='Test'})
+        Start-Preview
+        $timer.Stop()
+        if(!$script:pending.Wait(60000)){throw 'Preview timed out'}
+        Read-Response
+        if($script:phase -ne 'ready'){throw 'Preview failed'}
+        if(!$script:boxes.Count){
+            Show-Preview ([pscustomobject]@{items=@([pscustomobject]@{category='Cache';detail='Example';p='Example';id=0});hits=@();warnings=@();running=$false})
+        }
+        $ui.Toggle.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)))
+        if($ui.Clean.IsEnabled){throw 'Empty selection enabled cleanup'}
+        Write-Output 'GUI preview and selection passed'
+    }finally{Stop-Preview}
+}else{[void]$window.ShowDialog()}

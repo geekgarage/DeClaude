@@ -1,0 +1,61 @@
+# DeClaude
+
+[![Windows tests](https://github.com/geekgarage/DeClaude/actions/workflows/windows.yml/badge.svg)](https://github.com/geekgarage/DeClaude/actions/workflows/windows.yml)
+
+[Download ZIP](https://github.com/geekgarage/DeClaude/archive/refs/heads/main.zip) · [Contributing](CONTRIBUTING.md)
+
+DeClaude is a Windows utility for removing Claude Desktop and Claude Code from the current user's environment. **Running it without flags only previews the cleanup.** It does not need an Anthropic account or upload scan results.
+
+## Quick start
+
+Use Windows 10 or 11, PowerShell, and Node.js 22.13 or newer with npm. Windows x64 is the tested platform. Extract the entire ZIP into its own directory. Open PowerShell in the folder containing DeClaude.ps1 and run these commands.
+
+```powershell
+npm.cmd ci --ignore-scripts --no-audit --no-fund
+.\DeClaude.ps1
+```
+
+The first command downloads the locked dependencies from npm, including the native LevelDB library. The scan and cleanup run locally. Use a standard Windows account. Leave security policy in place if Windows blocks a script and review it with your administrator.
+
+Close Claude Desktop, Code terminals and editor sessions using Claude. Back up important work before permanently deleting files. Review each path. When ready, run the following command and type **REMOVE** at the prompt.
+
+```powershell
+.\DeClaude.ps1 -Apply
+```
+
+Run the preview again to check leftovers. An intact LevelDB may still show an inspection action even after all matching keys are gone. Warnings require review. A failed operation returns an error and does not roll back earlier actions. Adding `-Yes` to `-Apply` skips the confirmation prompt.
+
+## Nonstandard locations
+
+The script checks Windows package registrations, uninstall records, App Paths, named running processes, PATH, the npm prefix, common native install folders, Desktop's downloaded CLI copies and CLAUDE_CONFIG_DIR. For portable installs outside those locations, supply one or more local folders. It does not crawl entire drives.
+
+```powershell
+.\DeClaude.ps1 -ScanRoot 'D:\Applications','E:\Portable Tools'
+.\DeClaude.ps1 -DesktopData 'D:\Claude profile' -CodeConfig 'D:\Code preferences'
+```
+
+Repeat the same options with `-Apply` to clean those locations. ScanRoot recursively searches installation folders. DesktopData points to the exact Desktop profile containing Claude-specific markers. CodeConfig points to the exact Code configuration folder with a history, credentials or .claude.json marker. Do not select general document or project directories. Network paths, drive roots and junction targets are unsupported. Automatic discovery can miss renamed, unregistered or inaccessible installations.
+
+## Cleanup boundaries
+
+| Area | Behavior |
+| --- | --- |
+| Claude Code | Removes product-identified native binaries, version files, verified global npm package folders and matching shims. Clears recognized global preferences, settings backups, credentials, diagnostic logs, shell snapshots and caches. |
+| Desktop | Removes recognized app binaries, versioned Electron bundles, downloaded Code binaries, profile preferences, cache, cookies, device identifiers, diagnostic and network data. This signs the user out locally. |
+| Windows package | Uses Remove-AppxPackage only for the current user's Claude_pzs8sxrjxfjjc package. Before package removal it copies remaining package files to a timestamped DeClaude-preserved folder in LocalAppData and verifies their SHA-256 hashes. Protect that folder as sensitive. The copy may retain private app data. |
+| Tracking | Checks for readable Umber Finch, Sift and Glistening Summit markers in targeted artifacts. Removes recognized standalone files, bundled app code, cached scripts including s-122.js, Desktop cookies including __ssid, and matching site-specific Local Storage keys. It verifies all other LevelDB keys and values after cleanup. |
+| Preserved | Code projects, history.jsonl, conversation transcripts, file history, workspace source, project settings, CLAUDE.md, Desktop session directories, IndexedDB, uploads, worktrees, and mixed settings containing legacy history. These may retain personal data. Keeping raw files does not guarantee a future app can reopen them. |
+
+DeClaude checks for links, nested project markers and common source formats before removing directories. It skips ambiguous paths. Keep user-created files outside installation and cache folders. No filename heuristic can recognize every user file stored inside an application bundle. Do not change files while cleanup is running.
+
+A string match does not establish that a component ran or transmitted data. Compressed, encrypted, renamed or obsolete records can escape detection. DeClaude does not perform forensic erasure or block reinstallation. It does not touch browser profiles, cloud conversations, accounts, other Windows users, WSL, unrelated Anthropic tools, IDE extensions or project-local npm dependencies. It does not execute arbitrary registry uninstall commands. Review classic installer registrations, shortcuts, protected folders and unsupported installer remnants separately in Windows Installed apps.
+
+## Verification and development
+
+```powershell
+npm.cmd test
+```
+
+Tests use temporary directories, synthetic installation data and a real disposable LevelDB. Windows package removal is mocked. The tests never uninstall a real package. The launcher passes options to declaude.cjs. windows.ps1 provides Windows inventory, executable identification and package removal. The lockfile pins dependency versions.
+
+Related documentation includes [Claude Code setup and uninstall](https://code.claude.com/docs/en/setup) and [Microsoft's Windows package removal reference](https://learn.microsoft.com/powershell/module/appx/remove-appxpackage).

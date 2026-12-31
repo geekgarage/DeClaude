@@ -1,0 +1,15 @@
+node_modules/
+coverage/
+*.log
+.env
+.env.*
+*.zip
+*.xml
+*.ldb
+*.jsonl
+*.db
+*.sqlite*
+.claude/
+.vscode/
+.DS_Store
+Thumbs.db

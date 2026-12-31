@@ -1,0 +1,367 @@
+'use strict'
+const fs = require('node:fs')
+const path = require('node:path')
+const {join, dirname, basename, resolve} = path
+const {spawnSync} = require('node:child_process')
+const {parseArgs} = require('node:util')
+const {createInterface} = require('node:readline/promises')
+const {ClassicLevel} = require('classic-level')
+
+const norm = p => resolve(p).toLowerCase()
+const inside = (p, root) => norm(p) === norm(root) || norm(p).startsWith(norm(root) + path.sep)
+const exists = fs.existsSync
+const names = p => exists(p) ? fs.readdirSync(p) : []
+const strings = s => s.trim().split(/\s*\|\s*/)
+const protectedName = /^(?:\.git|\.svn|\.hg|\.claude|projects?|worktrees?|sessions?|.*-sessions|history|file-history|uploads|workspaces?|src|source|scratch-workspaces|git-shadow|git-worktrees|documents|desktop|downloads|pictures|videos|music|onedrive|repos?)$/i
+const source = /\.(?:jsonl|sln|csproj|py|rs|go|java|cpp|cs|ts|tsx|jsx|ipynb|vue|rb|php|ps1|docx?|xlsx?|pdf|md|zip|7z|bak)$/i
+function win(mode, input='') {
+  const cmd = join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe')
+  const r = spawnSync(cmd,['-NoProfile','-NonInteractive','-File',join(__dirname,'windows.ps1'),mode],
+    {input,encoding:'utf8',maxBuffer:16*1024*1024,windowsHide:true})
+  if (r.error || r.status !== 0) throw r.error || Error(r.stderr || 'Windows inventory failed')
+  return r.stdout.trim() ? JSON.parse(r.stdout.replace(/^\uFEFF/,'')) : null
+}
+// Never follow an ancestor junction, including one introduced after discovery.
+function safe(p) {
+  if (!path.isAbsolute(p) || p.startsWith('\\\\') || p.slice(2).includes(':')) return false
+  for (let q=resolve(p);;q=dirname(q)) {
+    if (fs.lstatSync(q).isSymbolicLink()) return false
+    if (dirname(q)===q) break
+  }
+  return norm(fs.realpathSync.native(p)) === norm(p)
+}
+function json(p) {
+  try { if (safe(p) && fs.statSync(p).size < 16e6) return JSON.parse(fs.readFileSync(p,'utf8').replace(/^\uFEFF/,'')) }
+  catch {}
+  return null
+}
+function walk(p, visit, descend=()=>true) {
+  if (!safe(p)) throw Error('Link or redirected path: '+p)
+  const stat=fs.lstatSync(p)
+  if (stat.isDirectory()) {
+    if (!descend(p)) return
+    for (const n of names(p)) walk(join(p,n),visit,descend)
+  } else if (stat.isFile()) visit(p,stat)
+  else throw Error('Unexpected file type: '+p)
+}
+function guard(p, kind) {
+  if (!safe(p) || dirname(p)===p || inside(__dirname,p)) throw Error('Unsafe path: '+p)
+  if (!fs.statSync(p).isDirectory()) {
+    if (fs.statSync(p).nlink>1 && kind!=='binary') throw Error('Shared file: '+p)
+    return
+  }
+  const install = kind==='npm' || kind==='desktop install'
+  walk(p,(f,s)=>{
+    const n=basename(f)
+    const known = /^(?:changelog\.md|my-closed-issues\.json|login-path-[a-f0-9]+\.sh|dump-organizations\.json|scope_v\d+\.json|queue-v\d+\.json|[0-9a-f-]{36}-[a-f0-9]+-ccd?(?:\.badges)?\.json|snapshot-(?:bash|zsh)-(?:\d+-)?[a-z0-9]+\.sh)$/i.test(n)
+    if (kind==='desktop install' && /\.(?:js|py|rs|go|ts|java|cpp|cs|ps1|ipynb|sh|vue|rb|php|tsx|jsx|html|sql|css)$/i.test(n))
+      throw Error('Possible source in Desktop folder: '+f)
+    if (s.nlink>1 || /\.jsonl$/i.test(n) || (!install && !known && (source.test(n) || /\.(js|html|css|json|txt|xml|sql|sh|c|h|kt|swift|yaml|yml|toml)$/i.test(n)) && !/^s-122\.js$/i.test(n)))
+      throw Error('Possible user file: '+f)
+    if (kind==='leveldb' && !/^(?:\d+\.(?:ldb|sst|log|dbtmp)|CURRENT|LOCK|LOG(?:\.old)?|MANIFEST-\d+)$/i.test(n))
+      throw Error('Unknown database file: '+f)
+  },d=>{
+    if (d!==p && (protectedName.test(basename(d)) || kind==='leveldb')) throw Error('Protected subtree: '+d)
+    if (names(d).some(n=>/^(\.git|\.claude|CLAUDE\.md|history\.jsonl)$/i.test(n))) throw Error('Project marker: '+d)
+    return true
+  })
+}
+const tracking = /^(?:cai[_-])?(?:glistening[._ -]?summit|umber[._ -]?finch)(?:[._:-].*)?$|^_*(?:sift(?:[._:-].*)?|ssid)$/i
+function trackerKey(k) {
+  const split=k.indexOf(0)
+  if (split<0 || !/^_https:\/\/(?:[\w-]+\.)*(?:claude\.ai|anthropic\.com)(?::443)?$/i.test(k.subarray(0,split).toString())) return false
+  const body=k.subarray(split+1)
+  const name=body[0]===0 ? body.subarray(1).toString('utf16le') : body.subarray(body[0]===1?1:0).toString()
+  return tracking.test(name)
+}
+async function cleanDB(p) {
+  guard(p,'leveldb')
+  const open=()=>new ClassicLevel(p,{createIfMissing:false,keyEncoding:'buffer',valueEncoding:'buffer'})
+  let db=open()
+  try {
+    const rows=await db.iterator().all()
+    const drop=rows.filter(([k])=>trackerKey(k))
+    if (!drop.length) return 0
+    const keep=rows.filter(([k])=>!trackerKey(k))
+    await db.batch(drop.map(([key])=>({type:'del',key})),{sync:true})
+    await db.compactRange(Buffer.from([0]),Buffer.from([255]))
+    await db.close()
+    db=open()
+    const after=await db.iterator().all()
+    if (after.length!==keep.length || after.some(([k,v],i)=>!k.equals(keep[i][0]) || !v.equals(keep[i][1])))
+      throw Error('Storage verification failed. Stop and review '+p)
+    return drop.length
+  } finally { await db.close() }
+}
+const caches=strings('Cache|Code Cache|GPUCache|GPUPersistentCache|DawnGraphiteCache|DawnWebGPUCache|GrShaderCache|ShaderCache|Crashpad|Service Worker/CacheStorage|Service Worker/ScriptCache|Network|logs|sentry')
+const prefs=strings('claude_desktop_config.json|config.json|Preferences|Local State|ant-device-registry.json|ant-did|buddy-tokens.json|ccd-ids.json|fcache|DIPS|DIPS-journal|Cookies|Cookies-journal|last-good-load.json|window-state.json|launch-image-pages.json|artifact-apps-installed-win32.json|slate-mooring.json|ssh-remote-server-state.json|remote-control-state.json|ready-for-second-start|mark_lastQuitCleanup|mark_launch_in_progress|declarative_performance_observer.db|declarative_performance_observer.db-journal')
+function plan(env,inventory,options,identify) {
+  const list=new Map(), warnings=new Set(), candidates=new Set(), desktop=new Set()
+  const u=env.USERPROFILE, local=env.LOCALAPPDATA, roaming=env.APPDATA
+  const warn=e=>warnings.add(String(e.message||e))
+  const attempt=fn=>{try{fn()}catch(e){warn(e)}}
+  const roots=[u,local,roaming,env.SystemRoot,env.ProgramFiles].filter(Boolean)
+  const packageRoots=inventory.packages.map(x=>x.InstallLocation).filter(Boolean)
+  function add(p,kind='file',dir=false) {
+    if (!exists(p) || list.has(norm(p))) return
+    attempt(()=>{
+      if (roots.some(r=>inside(r,p)) || packageRoots.some(r=>inside(p,r))) return
+      if (fs.lstatSync(p).isDirectory()!==dir) throw Error('Unexpected type: '+p)
+      guard(p,kind)
+      const s=fs.statSync(p)
+      list.set(norm(p),{p,kind,dir,ino:s.ino,size:s.size,mtime:s.mtimeMs})
+    })
+  }
+  function consider(p) {
+    if (exists(p) && safe(p) && fs.statSync(p).isFile() && !packageRoots.some(r=>inside(p,r))) candidates.add(resolve(p))
+  }
+  function npm(prefix) {
+    const pkg=join(prefix,'node_modules','@anthropic-ai','claude-code')
+    if (json(join(pkg,'package.json'))?.name!=='@anthropic-ai/claude-code') return
+    if (basename(prefix).toLowerCase()==='node_modules' || exists(join(prefix,'package.json')) || exists(join(prefix,'.git'))) {warn('Project-local npm install preserved: '+prefix);return}
+    add(pkg,'npm',true)
+    if (!list.has(norm(pkg))) return
+    for(const n of ['claude','claude.cmd','claude.ps1']) {
+      const file=join(prefix,n)
+      if(exists(file) && safe(file) && fs.statSync(file).size<32768 &&
+         /node_modules[\\/]@anthropic-ai[\\/]claude-code[\\/]/i.test(fs.readFileSync(file,'utf8'))) add(file,'npm shim')
+    }
+  }
+  function versions(d) {
+    if (!exists(d) || !safe(d)) return
+    for(const n of names(d)) if (/^\d+\.\d+\.\d+([-.]\w+)*$/.test(n)) consider(join(d,n))
+  }
+  function profile(d,explicit=false) {
+    if (!exists(d) || !safe(d)) return
+    const marker=exists(join(d,'claude_desktop_config.json')) || exists(join(d,'ant-device-registry.json')) ||
+      exists(join(d,'claude-code-sessions')) || exists(join(d,'ant-did'))
+    if(!marker && !explicit) return
+    if (!marker) {warn('Unrecognized profile: '+d);return}
+    if (roots.some(r=>inside(r,d)) || exists(join(d,'.git')) || exists(join(d,'package.json'))) {warn('Protected profile path: '+d);return}
+    if (!explicit && ![join(roaming,'Claude'),join(local,'Claude'),join(local,'Claude-3p'),join(local,'Claude-Data','claude_pzs8sxrjxfjjc')].some(x=>norm(x)===norm(d)) && !exists(join(d,'Local State')) && !exists(join(d,'claude-code-sessions'))) return
+    if (desktop.has(norm(d))) return
+    desktop.add(norm(d))
+    for (const n of caches) add(join(d,n),'cache',true)
+    for (const n of prefs) add(join(d,n),'desktop data')
+    for (const n of names(d)) if (/^(?:umber[ _.-]?finch|glistening[ _.-]?summit|s-122\.js)(?:\.(?:dll|exe|node|bin|json|js))?$/i.test(n)) add(join(d,n),'indicator')
+    const db=join(d,'Local Storage','leveldb')
+    if(exists(join(db,'CURRENT'))) add(db,'leveldb',true)
+    for (const folder of ['claude-code','claude-code-spare']) {
+      const bin=join(d,folder)
+      if (exists(bin)) attempt(()=>walk(bin,f=>{
+        if (basename(f).toLowerCase()==='claude.exe') consider(f)
+        else if (/^(\.predownloaded|\.verified|\.payload|predownload-version)$/.test(basename(f))) add(f,'installer metadata')
+      },q=>!protectedName.test(basename(q))))
+    }
+  }
+  function config(d,standard=false) {
+    if (!exists(d) || !safe(d)) return
+    if (roots.some(r=>inside(r,d)) || exists(join(d,'.git')) || exists(join(d,'package.json'))) {warn('Protected config path: '+d);return}
+    if (!standard && !['.claude.json','.credentials.json','history.jsonl'].some(n=>exists(join(d,n)))) {warn('Unrecognized Code config: '+d);return}
+    for(const n of strings('settings.json|settings.local.json|.credentials.json|.last-update-result.json|.last-cleanup|mcp-needs-auth-cache.json')) add(join(d,n),'code settings')
+    for(const n of strings('cache|telemetry|debug|statsig|shell-snapshots')) add(join(d,n),'cache',true)
+    const dirs=[d,join(d,'backups')]
+    if (standard) dirs.push(u)
+    for (const base of dirs) if(exists(base)&&safe(base)) for(const n of names(base)) {
+      if(!/^\.claude\.json(?:\.(?:backup|bak)(?:[.-]\d+)?)?$/.test(n)) continue
+      const f=join(base,n),obj=json(f)
+      if (!obj || obj.history?.length || Object.values(obj.projects||{}).some(v=>v?.history?.length)) warn('Mixed or unreadable settings preserved: '+f)
+      else add(f,'code settings')
+    }
+  }
+  const standard=join(u,'.claude')
+  attempt(()=>config(standard,true))
+  if (!exists(standard) && exists(join(u,'.claude.json'))) {
+    const f=join(u,'.claude.json'), obj=json(f)
+    if(obj && !obj.history?.length && !Object.values(obj.projects||{}).some(v=>v?.history?.length)) add(f,'code settings')
+    else warn('Mixed settings preserved: '+f)
+  }
+  for(const d of [env.CLAUDE_CONFIG_DIR,...options.config].filter(Boolean)) if(norm(d)!==norm(standard)) attempt(()=>config(d))
+  for(const d of [join(roaming,'Claude'),join(local,'Claude'),join(local,'Claude-3p'),join(local,'Claude-Data','claude_pzs8sxrjxfjjc'),join(local,'Packages','Claude_pzs8sxrjxfjjc','LocalCache','Roaming','Claude')]) attempt(()=>profile(d))
+  for (const d of options.desktop) attempt(()=>profile(d,true))
+  add(join(local,'Claude','logs'),'cache',true)
+  const logs=join(local,'claude-cli-nodejs','Cache')
+  if(exists(logs)) attempt(()=>walk(logs,f=>{
+    if(/^mcp-logs-[\w-]+$/i.test(basename(dirname(f))) && /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z\.jsonl$/.test(basename(f))) add(f,'MCP diagnostic log')
+  },d=>!protectedName.test(basename(d))))
+  versions(join(u,'.local','share','claude','versions'))
+  const bins=[join(u,'.local','bin'),join(roaming,'npm'),env.NPM_CONFIG_PREFIX,...(env.PATH||'').split(';')].filter(Boolean)
+  for(const raw of bins) attempt(()=>{
+    const d=raw.replace(/^"|"$/g,'')
+    if(!path.isAbsolute(d)||d.startsWith('\\\\')) return
+    consider(join(d,'claude.exe'));npm(d)
+  })
+  const seen=new Set()
+  function scan(d,depth) {
+    if(!exists(d)||seen.has(norm(d))||!safe(d)||!fs.statSync(d).isDirectory()) return
+    seen.add(norm(d))
+    const files=names(d)
+    if (files.includes('.git') || files.includes('CLAUDE.md') || files.includes('package.json')) {warn('Project skipped: '+d);return}
+    if(files.includes('node_modules')) npm(d)
+    if((files.includes('claude_desktop_config.json') || files.includes('ant-device-registry.json')) &&
+       (files.includes('Local State') || files.includes('claude-code-sessions') || files.includes('ant-did'))) profile(d)
+    if(basename(d).toLowerCase()==='versions' && basename(dirname(d)).toLowerCase()==='claude') versions(d)
+    for(const n of files) {
+      const f=join(d,n)
+      if (/^(claude|claude-code|claude-desktop)\.exe$/i.test(n)) consider(f)
+      if(!depth || protectedName.test(n) || /^(node_modules|WindowsApps|Windows|AppData|Local Storage|IndexedDB|Cache|Code Cache|Network|\.local-share)$/i.test(n)) continue
+      attempt(()=>{if(fs.lstatSync(f).isDirectory())scan(f,depth-1)})
+    }
+  }
+  for(const d of [join(local,'Claude'),join(local,'Programs','Claude Code'),join(u,'.local','bin'),join(local,'Programs','Claude'),join(local,'Anthropic','Claude'),join(env.ProgramFiles,'Claude'),...inventory.roots]) attempt(()=>scan(d,4))
+  for(const d of options.scan) {seen.clear();attempt(()=>scan(d,Infinity))}
+  if(candidates.size) {
+    const matches=identify([...candidates])
+    for(const {path:f,kind} of matches) {
+      if(!candidates.has(f)) continue
+      candidates.delete(f)
+      if(kind==='code') add(f,'binary')
+      else {
+        const d=dirname(f)
+        if(exists(join(d,'resources','app.asar')) && /^app-\d+\.\d+\.\d+/i.test(basename(d))) add(d,'desktop install',true)
+        else {
+          add(f,'binary')
+          if(exists(join(d,'resources','app.asar'))) {
+            for(const n of ['app.asar','app.asar.unpacked/umber-finch.node','s-122.js']) add(join(d,'resources',n),'Desktop bundle')
+          }
+          warn('Review remaining Desktop installation files: '+d)
+        }
+      }
+    }
+    for(const f of candidates) warn('Unverified executable preserved: '+f)
+  }
+  for(const name of inventory.registered) warn('Review classic installer registration in Windows Installed apps: '+name)
+  for(const item of inventory.packages) {
+    const data=join(local,'Packages','Claude_pzs8sxrjxfjjc')
+    let occupied=false
+    attempt(()=>{
+      if(exists(data)) walk(data,()=>{occupied=true})
+      if(occupied) list.set(item.PackageFullName,{p:item.PackageFullName,kind:'MSIX',data,dest:join(local,'DeClaude-preserved-'+Date.now())})
+      else list.set(item.PackageFullName,{p:item.PackageFullName,kind:'MSIX',data})
+    })
+  }
+  const items=[...list.values()]
+  return {items:items.filter(i=>!items.some(j=>j.dir && j!==i && inside(i.p,j.p))),warnings:[...warnings]}
+}
+
+function preservePackage(p, destination) {
+  if(!exists(p)) return
+  const files=[]
+  walk(p,(f,s)=>{
+    if (s.nlink>1) throw Error('Shared file in package: '+f)
+    files.push(f)
+  })
+  if (!files.length) return
+  if (!destination) throw Error('New package data detected. Scan again.')
+  if (!safe(dirname(destination)) || inside(destination,p)) throw Error('Unsafe backup location')
+  fs.mkdirSync(destination)
+  const hash=f=>{
+    const crypto=require('node:crypto'), h=crypto.createHash('sha256')
+    const fd=fs.openSync(f,'r'), block=Buffer.alloc(1024*1024)
+    try {let n;while((n=fs.readSync(fd,block))>0) h.update(block.subarray(0,n))}
+    finally {fs.closeSync(fd)}
+    return h.digest('hex')
+  }
+  for(const f of files) {
+    const target=join(destination,path.relative(p,f))
+    fs.mkdirSync(dirname(target),{recursive:true})
+    fs.copyFileSync(f,target,fs.constants.COPYFILE_EXCL)
+    if(hash(f)!==hash(target)) throw Error('Backup verification failed for '+f)
+  }
+  console.log('Verified package data saved at '+destination)
+}
+async function apply(items,removePackage) {
+  let errors=0
+  for(const item of items) {
+    const {p,kind,dir}=item
+    try {
+      if(kind==='MSIX') {
+        if(errors) throw Error('Earlier errors, skipping package removal')
+        preservePackage(item.data,item.dest)
+        removePackage(p)
+      } else {
+        guard(p,kind)
+        const s=fs.statSync(p)
+        if(s.ino!==item.ino || s.isDirectory()!==dir || s.mtimeMs!==item.mtime || s.size!==item.size)
+          throw Error('Changed since preview: '+p)
+        if(kind==='leveldb') {
+          const count=await cleanDB(p)
+          console.log('Removed '+count+' tracking keys and checked other records: '+p)
+          continue
+        }
+        if(dir) fs.rmSync(p,{recursive:true})
+        else fs.unlinkSync(p)
+        if(exists(p)) throw Error('Removal failed: '+p)
+      }
+      console.log('Removed '+p)
+    } catch(e) {errors++;console.error('Skipped '+p+' | '+e.message)}
+  }
+  return errors
+}
+// Look only in app-owned artifacts. Never search project files or print contents.
+function indicators(items) {
+  const tests=[['Umber Finch',/umber[ ._-]?finch/i],['Sift',/s-122\.js|_sift_session_id|__ssid|sift(?:science)?\.com/i],['Glistening Summit',/glistening[ ._-]?summit/i]]
+  const found=new Set()
+  const block=Buffer.alloc(512*1024)
+  function check(text) {
+    for(const [name,re] of tests) if(!found.has(name)&&re.test(text)) found.add(name)
+  }
+  function inspect(f) {
+    check(basename(f))
+    if(found.size===tests.length || !safe(f)) return
+    const fd=fs.openSync(f,'r')
+    try {
+      let n,tail=''
+      while(found.size<tests.length && (n=fs.readSync(fd,block))>0) {
+        const text=tail+block.toString('latin1',0,n)
+        check(text)
+        tail=text.slice(-64)
+      }
+    } finally {fs.closeSync(fd)}
+  }
+  for(const {p,kind} of items) {
+    try {
+      if(kind==='indicator'||kind==='Desktop bundle') inspect(p)
+      if(kind==='desktop install') inspect(join(p,'resources','app.asar'))
+      if(kind==='leveldb' || (kind==='cache' && /^(Network|Cache|Code Cache)$/i.test(basename(p)))) walk(p,inspect)
+    } catch(e) {console.warn('Indicator scan incomplete: '+e.message)}
+  }
+  return [...found]
+}
+async function main() {
+  if(process.platform!=='win32') throw Error('This edition supports Windows only.')
+  const {values:o}=parseArgs({options:{
+    scan:{type:'string',multiple:true,default:[]},desktop:{type:'string',multiple:true,default:[]},
+    config:{type:'string',multiple:true,default:[]},apply:{type:'boolean'},yes:{type:'boolean'}
+  }})
+  if(o.yes&&!o.apply) throw Error('--yes requires --apply')
+  for(const d of [...o.scan,...o.desktop,...o.config]) {
+    if(!safe(d)||!fs.statSync(d).isDirectory()||dirname(d)===d) throw Error('Use an absolute local folder, not a drive root or link: '+d)
+  }
+  const inventory=win('inventory')
+  const result=plan(process.env,inventory,o,files=>win('identify',JSON.stringify(files))||[])
+  console.log('\nDeClaude | '+(o.apply?'REVIEW BEFORE REMOVAL':'READ-ONLY PREVIEW'))
+  for(const {p,kind,dest} of result.items) {
+    console.log('  '+(kind==='leveldb'?'inspect tracking keys only':kind)+'  '+p)
+    if(dest) console.log('  Preserve remaining Windows package data in '+dest)
+  }
+  const hits=indicators(result.items)
+  console.log('Plain-text indicators in targeted data: '+(hits.join(', ')||'none observed'))
+  console.log('Matches do not establish execution. Compressed or encrypted data can hide markers.')
+  for(const warning of result.warnings) console.warn('Review: '+warning)
+  console.log(result.items.length+' actions, '+result.warnings.length+' items for review.')
+  if(inventory.running) console.warn('Close Claude Desktop and Claude Code before cleanup.')
+  if(!o.apply || !result.items.length) return
+  if(inventory.running) throw Error('Claude is running.')
+  if(!o.yes) {
+    const rl=createInterface({input:process.stdin,output:process.stdout})
+    try {if((await rl.question('Permanent removal, including local sign-in and settings. Type REMOVE to continue: '))!=='REMOVE') return}
+    finally {rl.close()}
+  }
+  if(win('inventory').running) throw Error('Claude is running.')
+  const errors=await apply(result.items,p=>win('remove',p))
+  console.log('Completed with '+errors+' errors. Review any skipped paths above.')
+  if(errors) process.exitCode=1
+}
+module.exports={indicators,plan,apply,trackerKey,cleanDB,preservePackage,guard,win}
+if(require.main===module) main().catch(e=>{console.error(e.message);process.exitCode=1})

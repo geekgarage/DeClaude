@@ -1,0 +1,19 @@
+{
+  "name": "declaude",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "test": "node --test test.cjs"
+  },
+  "dependencies": {
+    "classic-level": "3.0.0"
+  },
+  "description": "Preview and remove Claude Desktop and Claude Code artifacts on Windows while protecting projects and conversation history.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/geekgarage/DeClaude.git"
+  }
+}

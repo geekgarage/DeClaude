@@ -1,0 +1,121 @@
+'use strict'
+const test=require('node:test')
+const assert=require('node:assert/strict')
+const fs=require('node:fs')
+const {join,dirname}=require('node:path')
+const {ClassicLevel}=require('classic-level')
+const {plan,apply,trackerKey,win}=require('./declaude.cjs')
+function fixture(t) {
+  const root=fs.mkdtempSync(join(require('node:os').tmpdir(),'declaude-test-'))
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
+  const home=join(root,'user'),local=join(home,'local'),app=join(home,'roaming')
+  const env={USERPROFILE:home,LOCALAPPDATA:local,APPDATA:app,ProgramFiles:join(root,'Programs'),PATH:''}
+  const inventory={packages:[],registered:[],roots:[]}
+  const options={desktop:[],config:[],scan:[]}
+  const identify=files=>files.filter(p=>fs.readFileSync(p,'utf8')==='fake code').map(path=>({path,kind:'code'}))
+  function put(p,content='test'){fs.mkdirSync(dirname(p),{recursive:true});fs.writeFileSync(p,content);return p}
+  const desktop=join(local,'Claude-Data','claude_pzs8sxrjxfjjc')
+  return {root,home,local,desktop,env,inventory,options,put,scan:()=>plan(env,inventory,options,identify)}
+}
+test('preview, targeted settings and cache removal, preservation, repeat run',async t=>{
+  const {home,desktop,put,scan}=fixture(t)
+  const keep=[put(join(home,'.claude','projects','x','log.jsonl')),put(join(home,'.claude','history.jsonl')),
+    put(join(desktop,'local-agent-mode-sessions','abc','main.py')),put(join(desktop,'claude-code-sessions','chat.jsonl')),
+    put(join(desktop,'IndexedDB','untouched')),put(join(home,'.claude.json'),'{"projects":{"a":{"history":["keep"]}}}')]
+  const remove=[put(join(home,'.claude','settings.json')),put(join(desktop,'ant-did')),put(join(desktop,'Network','Cookies')),
+    put(join(desktop,'Cache','s-122.js')),put(join(desktop,'umber-finch.node')),put(join(home,'.local','bin','claude.exe'),'fake code')]
+  const result=scan()
+  assert.ok(remove.every(fs.existsSync))
+  assert.equal(await apply(result.items),0)
+  assert.ok(remove.every(f=>!fs.existsSync(f)))
+  assert.ok(keep.every(fs.existsSync))
+  assert.equal(scan().items.length,0)
+})
+test('custom paths, registry, PATH, unknown binaries, npm and project boundaries',async t=>{
+  const {root,put,inventory,env,options,scan}=fixture(t)
+  inventory.roots=[join(root,'registry')]
+  env.PATH=join(root,'tools')
+  options.scan=[join(root,'custom')]
+  options.desktop=[join(root,'moved profile')]
+  env.CLAUDE_CONFIG_DIR=join(root,'moved-config')
+  put(join(env.CLAUDE_CONFIG_DIR,'history.jsonl'))
+  put(join(options.desktop[0],'ant-did'))
+  const pkg=join(env.PATH,'node_modules','@anthropic-ai','claude-code')
+  put(join(pkg,'package.json'),'{"name":"@anthropic-ai/claude-code"}')
+  const del=[put(join(pkg,'cli.js')),put(join(env.PATH,'claude.cmd'),'node_modules/@anthropic-ai/claude-code/cli.js'),
+    put(join(options.desktop[0],'Cache','test')),put(join(env.CLAUDE_CONFIG_DIR,'settings.json')),
+    ...[inventory.roots[0],env.PATH,join(options.scan[0],'a','b')].map(d=>put(join(d,'claude.exe'),'fake code'))]
+  const keep=[put(join(options.scan[0],'random','claude.exe')),put(join(options.scan[0],'repo','.git','config')),
+    put(join(options.scan[0],'repo','claude.exe'),'fake code'),put(join(options.scan[0],'repo','.claude','settings.json'))]
+  assert.equal(await apply(scan().items),0)
+  assert.ok(keep.every(fs.existsSync))
+  assert.ok(del.every(f=>!fs.existsSync(f)))
+})
+test('nested source, directory junction and changed targets are protected',async t=>{
+  const {root,desktop,put,scan}=fixture(t)
+  put(join(desktop,'ant-did'))
+  const code=put(join(desktop,'Cache','main.py'))
+  const outside=put(join(root,'outside','files'))
+  fs.symlinkSync(dirname(outside),join(desktop,'Network'),'junction')
+  const settings=put(join(desktop,'config.json'))
+  const result=scan()
+  assert.ok(result.warnings.length>=2)
+  fs.appendFileSync(settings,'changed')
+  assert.equal(await apply(result.items),1)
+  assert.ok([settings,code,outside].every(fs.existsSync))
+})
+test('real LevelDB with mixed origins, binary values, and similar names',async t=>{
+  const {desktop,put,scan}=fixture(t)
+  put(join(desktop,'ant-did'))
+  const p=join(desktop,'Local Storage','leveldb')
+  fs.mkdirSync(p,{recursive:true})
+  const open=()=>new ClassicLevel(p,{keyEncoding:'buffer',valueEncoding:'buffer'})
+  const db=open(), key=(name,origin='claude.ai')=>Buffer.from('_https://'+origin+'\0\x01'+name)
+  const keep=[key('cai_glistening_summit.next','example.com'),key('history'),key('project-sift'),key('sifter')]
+  const drop=[key('cai_glistening_summit.next'),key('umber_finch'),key('_sift_session_id')]
+  for(const k of [...keep,...drop]) await db.put(k,Buffer.from([1,0,254]))
+  await db.close()
+  assert.ok(drop.every(trackerKey))
+  assert.equal(await apply(scan().items),0)
+  const check=open()
+  assert.equal((await check.iterator().all()).length,keep.length)
+  for(const k of keep) assert.deepEqual(await check.get(k),Buffer.from([1,0,254]))
+  await check.close()
+})
+test('MSIX data copied before mocked uninstall',async t=>{
+  const {inventory,local,put,scan}=fixture(t)
+  inventory.packages.push({PackageFullName:'Claude_test',InstallLocation:''})
+  put(join(local,'Packages','Claude_pzs8sxrjxfjjc','LocalState','history.jsonl'))
+  const {items}=scan()
+  let called=false
+  assert.equal(await apply(items,name=>{
+    assert.equal(name,'Claude_test')
+    assert.ok(fs.existsSync(join(items[0].dest,'LocalState','history.jsonl')))
+    called=true
+  }),0)
+  assert.ok(called)
+})
+test('Windows metadata rejects an unrelated real executable',{skip:process.platform!=='win32'},()=>{
+  assert.deepEqual(win('identify',JSON.stringify([process.execPath])),[])
+})
+test('cache signatures crossing block boundaries and unrelated projects',t=>{
+  const {desktop,put,scan,home}=fixture(t)
+  put(join(desktop,'ant-did'))
+  put(join(desktop,'Cache','sqldb2'),'x'.repeat(512*1024-5)+'S-122.js cai_glistening_summit.next')
+  put(join(home,'projects','notes.txt'),'umber-finch')
+  const {indicators}=require('./declaude.cjs')
+  assert.deepEqual(indicators(scan().items).sort(),['Glistening Summit','Sift'])
+  put(join(desktop,'Cache','data_1'),'umber_finch')
+  assert.equal(indicators(scan().items).length,3)
+})
+test('nested manifest and project source under custom scan root are retained',t=>{
+  const {options,root,put,scan}=fixture(t)
+  options.scan=[join(root,'apps')]
+  put(join(root,'apps','a','package.json'),'{}')
+  put(join(root,'apps','a','claude.exe'),'fake code')
+  put(join(root,'apps','a','claude_desktop_config.json'))
+  put(join(root,'apps','a','config.json'))
+  put(join(root,'apps','a','Cache','index.js'))
+  put(join(root,'apps','a','node_modules','@anthropic-ai','claude-code','package.json'),'{"name":"@anthropic-ai/claude-code"}')
+  assert.equal(scan().items.length,0)
+})

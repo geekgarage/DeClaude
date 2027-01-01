@@ -1,7 +1,15 @@
-param([ValidateSet('inventory','identify','remove','locks','stop')][string]$Mode = 'inventory')
+param([ValidateSet('inventory','identify','remove','locks','stop','residue','cleanResidue')][string]$Mode = 'inventory')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
+if ($Mode -in 'residue','cleanResidue') {
+    . "$PSScriptRoot\leftovers.ps1"
+    $request=[Console]::In.ReadToEnd() | ConvertFrom-Json
+    if($Mode -eq 'residue'){
+        Get-ClaudeResidue $request.full $request.browser | ConvertTo-Json -Compress -Depth 5
+    }else{Remove-ClaudeResidue $request}
+    exit
+}
 . "$PSScriptRoot\locks.ps1"
 if ($Mode -eq 'stop') {
     $items = @([Console]::In.ReadToEnd() | ConvertFrom-Json)

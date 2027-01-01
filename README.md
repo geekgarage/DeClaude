@@ -37,14 +37,35 @@ To uninstall DeClaude, close the app and delete its extracted folder and ZIP. Ke
 
 ## Choose the cleanup scope
 
-Both extra options start unchecked. Changing either option clears the preview. Scan again before confirming.
+All extra options start unchecked. Changing a checkbox clears the preview. Scan again before confirming.
 
 - **Full cleanup** removes the selected global Claude Code profile (including saved conversations, memory, skills, installed plugins, generated skill workspaces and file history) and recognized Desktop session data. These files are not backed up. A project may still reference a Claude plugin after the plugin is removed.
 - Full cleanup can remove empty Claude Desktop scratch folders. It preserves Git shadow directories, unrecognized folders, links and scratch workspaces containing files.
 - **Remove Local Storage** separately backs up the whole selected Claude Desktop LevelDB, verifies its files and then removes the original, including non-tracking records. The backup path appears in the preview and report. This option is independent of Full cleanup. Leave it off to remove only matching live tracking keys.
 - **Protect project folder** in the location picker excludes a local project tree. Project-local .claude directories, Markdown and source files belong with the project. Global .claude/projects stores Claude history and memory. Full cleanup can erase that data even when the actual project is intact. Review paths before deleting.
 
-DeClaude looks for direct references to installed Claude tools in known local project settings. This check is best effort. It cannot infer every dependency, especially those in offline or network projects. Back up any custom work kept in global Claude storage. Generated plugin repositories and skill sandbox checkouts are treated as app data. Add any checkout you want to keep as a protected project.
+DeClaude looks for direct references to installed Claude tools in known local project settings. This check is best effort. It cannot infer every dependency, especially those in offline or network projects. Back up any custom work kept in global Claude storage. Folders containing Git repositories are preserved, including generated plugin and skill checkouts. Add your own work as a protected project, especially if it has no repository markers.
+
+### Windows leftovers
+
+Full cleanup also offers recognized Cowork logs, Claude Desktop's data-folder notice, temporary SDK state and two current-user notification and background registrations. Temporary scratchpads, Git object stores, Copilot marketplaces, other apps' icon caches and Windows-managed package records stay in place.
+
+Start with a normal preview. For machine-wide leftovers, remove Claude first, then run DeClaude as administrator under the same Windows account and rescan with **Full cleanup**. Review the exact disabled Cowork service and outbound firewall rules. Each target is rechecked before removal. A registered Claude package on any account blocks service and firewall changes. DeClaude does not request elevation automatically or change security policy.
+
+### Optional browser cleanup
+
+Browsers are separate from Desktop's **Remove Local Storage** option. Both steps below are optional and independent.
+
+- **Claude browser bridges** (PowerShell flag `-Browser`) offers recognized Windows native messaging registrations for Chrome, Edge, Island and Prisma Access Browser plus the current user's local Claude MCP browser bridge. This does not clear site data.
+- **Site data and extension...** opens instructions for a separate helper included in the ZIP. It works in the current Chrome or Edge profile. No browser extension is installed automatically.
+
+1. Close Claude tabs and save drafts. Open `chrome://extensions` or `edge://extensions`. If your organization disables developer extensions, respect that policy.
+2. Enable Developer mode, choose **Load unpacked** and select the extracted **browser** subfolder. Click **DeClaude browser cleanup** in the Extensions menu.
+3. **Review site cleanup** clears cookies, local storage, IndexedDB, cache and service workers for `https://claude.ai`. Cookies cover the whole domain. The separate Anthropic checkbox adds the apex and www origins and can sign you out of other Anthropic services. This leaves general browsing history, passwords and other websites alone.
+4. To remove the Claude extension, choose **Check for Claude**. Allow optional extension management access, then confirm **Uninstall Claude** in the browser. The helper targets only the Chrome Web Store Claude extension with ID `fcoeoabgfenejglbffodgkkbkcdhcgfn`. Other editions may need manual removal.
+5. Choose **Remove DeClaude helper** afterward. Restore the previous Developer mode setting. Repeat for other profiles as needed.
+
+See the [Chromium site cleanup API](https://developer.chrome.com/docs/extensions/reference/api/browsingData) and [extension management API](https://developer.chrome.com/docs/extensions/reference/api/management) for permission details.
 
 ### Locked files
 
@@ -119,7 +140,7 @@ Repeat the same options with `-Apply` to clean those locations. ScanRoot recursi
 
 DeClaude checks for links, nested project markers and common source formats before removing directories. It skips ambiguous paths. Keep user-created files outside installation and cache folders. No filename heuristic can recognize every user file stored inside an application bundle. Do not change files while cleanup is running.
 
-A string match does not establish that a component ran or transmitted data. Compressed, encrypted, renamed or obsolete records can escape detection. DeClaude does not perform forensic erasure or block reinstallation. It does not touch browser profiles, cloud conversations, accounts, other Windows users, WSL, unrelated Anthropic tools, IDE extensions or project-local npm dependencies. It does not execute arbitrary registry uninstall commands. Review classic installer registrations, shortcuts, protected folders and unsupported installer remnants separately in Windows Installed apps.
+A string match does not establish that a component ran or transmitted data. Compressed, encrypted, renamed or obsolete records can escape detection. DeClaude does not perform forensic erasure or block reinstallation. It does not erase cloud conversations, delete accounts, scan other users' browser profiles, or clean WSL, unrelated Anthropic tools, IDE extensions or project-local npm dependencies. It does not execute arbitrary registry uninstall commands. Review classic installer registrations, shortcuts, protected folders and unsupported installer remnants separately in Windows Installed apps.
 
 ## Verification and development
 

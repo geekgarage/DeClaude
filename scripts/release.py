@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 POLICY = json.loads((ROOT / "scripts/licenses.json").read_text())
 PREFIX = "DeClaude/"
 FILES = ["LICENSE", "README.md", "CODE_SIGNING.md", "PRIVACY.md", "Desktop.ps1", "Desktop.xaml",
-         "DeClaude.ps1", "windows.ps1", "locks.ps1", "declaude.cjs", "desktop.cjs", "package.json",
+         "DeClaude.ps1", "windows.ps1", "locks.ps1", "leftovers.ps1", "browser/manifest.json", "browser/open.js", "browser/helper.js", "browser/helper.html", "declaude.cjs", "desktop.cjs", "package.json",
          "package-lock.json", "test.cjs"]
 
 
@@ -44,6 +44,8 @@ def verify(filename):
                 raise ValueError("Empty file: " + name)
         if json.loads(read("package.json")).get("license") != "MIT":
             raise ValueError("Missing MIT declaration")
+        if json.loads(read("browser/manifest.json"))["version"] != json.loads(read("package.json"))["version"]:
+            raise ValueError("Browser helper version does not match release")
         packages = check_dependencies(json.loads(read("package-lock.json")))
         required = POLICY["notices"]
         for name in ("LICENSE", "runtime/LICENSE"):
@@ -72,7 +74,7 @@ def compile_launcher(stage, archive):
         for key in ("Version", "FileVersion", "InformationalVersion")), encoding="ascii")
     manifest = stage / "Payload.txt"
     names = sorted(n for n in archive.namelist() if
-                   n.startswith(PREFIX + "node_modules/") or
+                   n.startswith(PREFIX + "node_modules/") or n.startswith(PREFIX + "browser/") or
                    n.endswith((".ps1", ".cjs", ".xaml", ".exe", "package.json")))
     manifest.write_text("".join(digest(archive.read(n)) + " " + n[len(PREFIX):] + "\n"
                                 for n in names), encoding="utf-8")
@@ -90,6 +92,7 @@ def build(output, runtime):
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         stage = Path(tmp)
         for name in FILES:
+            (stage / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, stage / name)
         subprocess.run(["npm.cmd", "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
                        cwd=stage, check=True)

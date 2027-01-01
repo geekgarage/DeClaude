@@ -14,7 +14,7 @@ try {
     if (!(Test-Path -LiteralPath "$PSScriptRoot\node_modules\classic-level")) { throw 'Dependencies are missing. Use the portable ZIP or follow the README setup instructions.' }
     $window=[Windows.Markup.XamlReader]::Parse([IO.File]::ReadAllText("$PSScriptRoot\Desktop.xaml"))
     $ui=@{}
-    foreach ($name in 'Full','Database','Scan','AddFolder','RemoveFolder','Folders','FolderType','Heading','Status','Intro','Review','Progress','Toggle','Report','Count','Results','Warnings','Indicators','Clean','Note') {
+    foreach ($name in 'Full','Database','Browser','Helper','Scan','AddFolder','RemoveFolder','Folders','FolderType','Heading','Status','Intro','Review','Progress','Toggle','Report','Count','Results','Warnings','Indicators','Clean','Note') {
         $ui[$name]=$window.FindName($name)
         if (!$ui[$name]) { throw "Missing control $name" }
     }
@@ -32,7 +32,7 @@ function Stop-Preview {
 function Set-Phase($value) {
     $script:phase=$value
     $busy=$value -in 'scanning','applying','unlocking'
-    foreach($key in 'Full','Database','Scan','AddFolder','RemoveFolder','FolderType','Folders','Toggle','Results') { $ui[$key].IsEnabled=!$busy }
+    foreach($key in 'Full','Database','Browser','Helper','Scan','AddFolder','RemoveFolder','FolderType','Folders','Toggle','Results') { $ui[$key].IsEnabled=!$busy }
     $ui.Progress.IsIndeterminate=$busy
     $ui.Progress.Visibility=if($busy){'Visible'}else{'Hidden'}
     $ui.Clean.IsEnabled=$false
@@ -162,7 +162,7 @@ function Start-Preview {
     $script:worker.StartInfo=$info
     [void]$script:worker.Start()
     $script:errTask=$script:worker.StandardError.ReadToEndAsync()
-    Send-Request @{action='scan';folders=@($ui.Folders.Items);full=[bool]$ui.Full.IsChecked;database=[bool]$ui.Database.IsChecked}
+    Send-Request @{action='scan';folders=@($ui.Folders.Items);browser=[bool]$ui.Browser.IsChecked;full=[bool]$ui.Full.IsChecked;database=[bool]$ui.Database.IsChecked}
 }
 function Read-Response {
     if(!$script:pending.IsCompleted){return}
@@ -183,6 +183,18 @@ $ui.Toggle.Add_Click({
     Update-Selection
 })
 $ui.Full.Add_Click({Reset-View})
+$ui.Browser.Add_Click({Reset-View})
+$ui.Helper.Add_Click({
+    $folder=Join-Path $PSScriptRoot 'browser'
+    $msg="Optional cleanup for one Chrome or Edge profile. This is separate from Windows browser bridges."+[Environment]::NewLine*2+
+        "1. Open chrome://extensions or edge://extensions in that profile."+[Environment]::NewLine+
+        "2. Enable Developer mode, choose Load unpacked and select the browser folder shown below."+[Environment]::NewLine+
+        "3. Click the DeClaude helper in Extensions. Choose what to remove. Remove the helper afterward and restore Developer mode."+[Environment]::NewLine*2+
+        $folder+[Environment]::NewLine*2+"Open the folder in Explorer?"
+    if([Windows.MessageBox]::Show($window,$msg,'Optional browser cleanup','YesNo','Information') -eq 'Yes'){
+        Invoke-Item -LiteralPath $folder
+    }
+})
 $ui.Database.Add_Click({Reset-View})
 $ui.AddFolder.Add_Click({
     $picker=New-Object Windows.Forms.FolderBrowserDialog
@@ -238,6 +250,7 @@ $ui.Clean.Add_Click({
     if(!$ids.Count -or $script:phase -ne 'ready'){return}
     $summary=($script:response.items | Where-Object {$_.id -in $ids} | Group-Object category | ForEach-Object {"$($_.Name)  ($($_.Count))"}) -join [Environment]::NewLine
     $msg="Apply $($ids.Count) selected actions?"+[Environment]::NewLine*2+$summary+[Environment]::NewLine*2+'Deletion is permanent. You may lose local settings and sign-ins. Back up important work first.'
+    if(@($script:response.items | Where-Object {$_.id -in $ids -and $_.category -like '*(admin)'}).Count){$msg+=[Environment]::NewLine*2+'Selected service or firewall changes affect this PC. Other accounts may also be affected.'}
     if($ui.Full.IsChecked){$msg+=[Environment]::NewLine*2+'Full cleanup includes selected global Claude data, conversations, memory, skills, plugin installations and skill workspaces. These are not backed up.'}
     if(@($script:response.items | Where-Object {$_.id -in $ids -and $_.category -eq 'Local Storage'}).Count){$msg+=[Environment]::NewLine*2+'The entire selected Local Storage database will be backed up and removed, including non-tracking records.'}
     if([Windows.MessageBox]::Show($window,$msg,'Confirm cleanup','YesNo','Warning','No') -ne 'Yes'){return}
@@ -254,6 +267,7 @@ $window.Add_Closing({param($sender,$eventArgs)
 })
 if($SmokeTest){
     try{
+        if($ui.Browser.IsChecked -or $ui.Database.IsChecked -or $ui.Full.IsChecked){throw 'Cleanup options must default to off'}
         [void]$ui.Folders.Items.Add([pscustomobject]@{type='scan';p=$PSScriptRoot;label='Test'})
         Start-Preview
         $timer.Stop()

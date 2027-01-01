@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "DeClaude browser cleanup",
+  "description": "Clear selected Claude site data or uninstall the Claude extension in this profile.",
+  "version": "1.4.0",
+  "minimum_chrome_version": "106",
+  "action": {
+    "default_title": "Open DeClaude cleanup"
+  },
+  "background": {
+    "service_worker": "open.js"
+  },
+  "permissions": [
+    "browsingData"
+  ],
+  "optional_permissions": [
+    "management"
+  ]
+}

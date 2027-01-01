@@ -5,6 +5,7 @@ param(
     [string[]]$CodeConfig = @(),
     [string[]]$ProtectProject = @(),
     [switch]$Full,
+    [switch]$Browser,
     [switch]$RemoveLocalStorage,
     [switch]$StopClaude,
     [switch]$Apply,
@@ -17,6 +18,7 @@ foreach ($path in $ScanRoot) { $arguments += @('--scan', (Resolve-Path -LiteralP
 foreach ($path in $DesktopData) { $arguments += @('--desktop', (Resolve-Path -LiteralPath $path).ProviderPath) }
 foreach ($path in $CodeConfig) { $arguments += @('--config', (Resolve-Path -LiteralPath $path).ProviderPath) }
 foreach ($path in $ProtectProject) { $arguments += @('--protect', (Resolve-Path -LiteralPath $path).ProviderPath) }
+if ($Browser) { $arguments += '--browser' }
 if ($Full) { $arguments += '--full' }
 if ($RemoveLocalStorage) { $arguments += '--database' }
 if ($StopClaude) { $arguments += '--stopClaude' }

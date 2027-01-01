@@ -21,6 +21,7 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
+      - run: powershell.exe -NoProfile -File .\scripts\test-leftovers.ps1
       - name: Check preview launcher
         run: .\DeClaude.ps1
       - name: Check desktop preview and selection

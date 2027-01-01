@@ -145,7 +145,7 @@ test('unreadable LevelDB warns without offering deletion',async t=>{
   assert.match(result.warnings[0],/Could not inspect tracking keys/)
   assert.equal(fs.readFileSync(p,'utf8'),'broken')
 })
-test('full cleanup removes global data and generated repos but keeps nested project settings and tools',async t=>{
+test('full cleanup removes global data but preserves generated Git repos but keeps nested project settings and tools',async t=>{
   const {home,root,put,scan,options,env}=fixture(t)
   const global=join(home,'.claude'),project=join(root,'Claude','my-project')
   const keep=[put(join(project,'README.md')),put(join(project,'.git','config')),put(join(project,'.claude','settings.json')),
@@ -153,17 +153,17 @@ test('full cleanup removes global data and generated repos but keeps nested proj
   put(join(global,'history.jsonl'))
   put(join(global,'projects','example','records.jsonl'))
   put(join(global,'projects','example','memory','MEMORY.md'))
-  put(join(global,'plugins','marketplaces','sample','.git','config'))
+  keep.push(put(join(global,'plugins','marketplaces','sample','.git','config')))
   put(join(global,'skill-workspaces','generated','repo','.git','config'))
-  put(join(global,'skill-workspaces','generated','repo','sample.py'))
+  keep.push(put(join(global,'skill-workspaces','generated','repo','sample.py')))
   env.CLAUDE_CONFIG_DIR=join(project,'.claude')
   options.scan=[dirname(project)]
   assert.ok(!(await scan()).items.some(i=>i.p===global))
   options.full=true
   const result=await scan()
-  assert.deepEqual(result.items.map(i=>i.p),[global])
+  assert.ok(result.items.some(i=>i.p===join(global,'history.jsonl')))
   assert.equal(await apply(result.items),0)
-  assert.ok(!fs.existsSync(global))
+  assert.ok(!fs.existsSync(join(global,'history.jsonl')))
   for(const f of keep) assert.equal(fs.readFileSync(f,'utf8'),'test')
 })
 test('explicit project dependency prevents deleting global plugin directory',async t=>{
@@ -285,4 +285,106 @@ test('new scratch files and unrecognized directories are preserved',async t=>{
   fs.unlinkSync(note)
   fs.mkdirSync(join(scratch,'my-project'))
   assert.equal((await scan()).items.length,0)
+})
+
+test('Full cleanup leaves Git objects, other apps, backup and unverified files alone',async t=>{
+  const {root,local,env,options,scan,put}=fixture(t)
+  env.ProgramData=join(root,'ProgramData')
+  const temp=join(local,'Temp','claude')
+  const files=[
+    put(join(temp,'cache-break-state-00112233-0000-0000-0000-000000000000.json'),'{"sdk":{}}'),
+    put(join(local,'Claude-Data','README.txt'),'This folder holds the data Claude keeps for this Windows account'),
+    put(join(env.ProgramData,'Claude','Logs','cowork-service.log'),'starting CoworkVMService')
+  ]
+  const keep=[put(join(temp,'s','scratchpad','repo','.git','objects','a')),
+    put(join(temp,'cache-break-state-00112233-0000-0000-0000-000000000001.json'),'{"other":true}'),
+    put(join(local,'copilot','marketplaces','anthropics-claude-plugins-official','README.md')),
+    put(join(local,'Packages','Elgato','Claude.bmp')),put(join(local,'DeClaude-preserved-backup','CURRENT')),
+    put(join(local,'Google','Chrome','User Data','Default','Preferences'))]
+  assert.equal((await scan()).items.length,0)
+  options.full=true
+  options.protect=[env.ProgramData]
+  assert.ok(!(await scan()).items.some(i=>i.p===files[2]))
+  options.protect=[]
+  const result=await scan()
+  assert.deepEqual(result.items.map(i=>i.p).sort(),files.sort())
+  assert.equal(await apply(result.items),0)
+  assert.ok(keep.every(f=>fs.existsSync(f)))
+  assert.equal((await scan()).items.length,0)
+})
+test('browser bridges require opt-in and machine removals require admin',async t=>{
+  const {env,inventory,options}=fixture(t)
+  const {scanMachine}=require('./declaude.cjs')
+  const items=['Browser bridge','Disabled service (admin)','Outbound rule (admin)','Claude registration'].map(kind=>({kind,p:kind,id:kind,target:'test'}))
+  let admin=false
+  const calls=[]
+  function bridge(mode,input){
+    if(mode==='inventory') return inventory
+    if(mode==='residue') return {items,warnings:[],admin}
+    if(mode==='cleanResidue'){calls.push(JSON.parse(input).id);return}
+    throw Error(mode)
+  }
+  const scan=()=>scanMachine(options,[],bridge,env)
+  assert.equal((await scan()).items.length,0)
+  options.full=true
+  assert.deepEqual((await scan()).items.map(i=>i.kind),['Claude registration'])
+  admin=true
+  assert.equal((await scan()).items.length,3)
+  options.full=false
+  options.browser=true
+  const result=await scan()
+  assert.equal(await apply(result.items,null,bridge),0)
+  assert.deepEqual(calls,['Browser bridge'])
+})
+test('helper requires confirmation, scopes removals and pins the Claude extension ID',async()=>{
+  const controls={},calls=[]
+  const vm=require('node:vm')
+  const context={document:{getElementById:name=>controls[name]??={}},confirm:()=>false,chrome:{
+    browsingData:{remove:(where,types)=>calls.push({where,types})},
+    permissions:{request:()=>true,remove:()=>true},
+    management:{get:id=>({id,name:'Claude',type:'extension'}),uninstall:(id,opts)=>calls.push({id,opts})}
+  }}
+  vm.runInNewContext(fs.readFileSync(join(__dirname,'browser','helper.js'),'utf8'),context)
+  await controls.clear.onclick()
+  assert.equal(calls.length,0)
+  context.confirm=()=>true
+  await controls.clear.onclick()
+  assert.deepEqual([...calls[0].where.origins],['https://claude.ai'])
+  assert.ok(!calls[0].types.history&&!calls[0].types.passwords)
+  controls.extra.checked=true
+  await controls.clear.onclick()
+  assert.deepEqual([...calls[1].where.origins],['https://claude.ai','https://anthropic.com','https://www.anthropic.com'])
+  await controls.check.onclick()
+  assert.equal(calls.length,2)
+  await controls.remove.onclick()
+  assert.equal(calls[2].id,'fcoeoabgfenejglbffodgkkbkcdhcgfn')
+  assert.equal(calls[2].opts.showConfirmDialog,true)
+})
+
+test('new Git data vetoes package uninstall after preview',async t=>{
+  const {inventory,local,put,scan}=fixture(t)
+  inventory.packages.push({PackageFullName:'Claude_test',InstallLocation:''})
+  const data=join(local,'Packages','Claude_pzs8sxrjxfjjc')
+  put(join(data,'LocalState','history.jsonl'))
+  const {items}=await scan()
+  const git=put(join(data,'nested','.git','config'))
+  let called=false
+  assert.equal(await apply(items,()=>{called=true}),1)
+  assert.equal(called,false)
+  assert.ok(fs.existsSync(git))
+  assert.equal((await scan()).items.length,0)
+})
+test('browser bridge files stay out of Full cleanup unless explicitly requested',async t=>{
+  const {local,put,scan,env,options}=fixture(t)
+  env.USERNAME='example'
+  const dir=join(local,'claude-mcp-browser-bridge-example')
+  put(join(dir,'current.log'))
+  options.full=true
+  assert.equal((await scan()).items.length,0)
+  options.browser=true
+  const {items}=await scan()
+  assert.deepEqual(items.map(i=>i.p),[dir])
+  const marker=put(join(dir,'sub','.git','HEAD'))
+  assert.equal(await apply(items),1)
+  assert.ok(fs.existsSync(marker))
 })

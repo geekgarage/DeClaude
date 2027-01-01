@@ -66,8 +66,9 @@ function fullGuard(p,kind) {
       const owned=managed || (basename(p)==='local-agent-mode-sessions' && d===p && n==='skills-plugin') || (rootConfig && d===p && /^(plugins|skill-workspaces|skills)$/i.test(n))
       if(st.isSymbolicLink()||(!st.isFile()&&!st.isDirectory())||(!owned&&st.nlink>1&&st.isFile()))
         throw Error('Linked or shared file preserved: '+f)
-      if((n==='.git' && !st.isDirectory()) || (n==='worktrees' && basename(d)==='.git'))
-        throw Error('External worktree preserved: '+f)
+      if(/^(?:.*\.git|\.gitmodules|\.gitconfig|\.gitignore|\.gitattributes|git-shadow|git-worktrees)$/i.test(n) ||
+         (n==='objects' && (exists(join(d,'HEAD'))||exists(join(d,'refs')))))
+        throw Error('Git data preserved: '+f)
       if(!owned && (
           /^(\.git|\.svn|\.hg|\.claude|\.gitmodules|.*\.git|git-shadow|git-worktrees|scratch-workspaces|worktrees|repos?|src|source|workspace|workspaces|project)$/i.test(n) ||
           (/^projects$/i.test(n)&&!(rootConfig&&d===p)) ||
@@ -165,7 +166,7 @@ function guard(p, kind) {
       throw Error('Unknown database file: '+f)
   },d=>{
     if (d!==p && (protectedName.test(basename(d)) || kind==='leveldb')) throw Error('Protected subtree: '+d)
-    if (names(d).some(n=>/^(\.git|\.claude|CLAUDE\.md|history\.jsonl)$/i.test(n))) throw Error('Project marker: '+d)
+    if (names(d).some(n=>/^(.*\.git|\.gitmodules|\.gitignore|\.gitconfig|\.gitattributes|\.claude|CLAUDE\.md|history\.jsonl)$/i.test(n))) throw Error('Project marker: '+d)
     return true
   })
 }
@@ -230,6 +231,16 @@ async function cleanDB(p,expected) {
     return drop.length
   } finally { await db.close() }
 }
+function inspectPackage(data){
+  if(!exists(data)) return false
+  let occupied=false
+  walk(data,()=>{occupied=true},dir=>{
+    if(projectMarker(dir)||names(dir).some(n=>/^(.*\.git|\.gitmodules|\.gitignore|\.gitattributes|\.gitconfig|git-shadow|git-worktrees)$/i.test(n)))
+      throw Error('Package contains project or Git data. Preserved: '+dir)
+    return true
+  })
+  return occupied
+}
 const caches=strings('Cache|Code Cache|GPUCache|GPUPersistentCache|DawnGraphiteCache|DawnWebGPUCache|GrShaderCache|ShaderCache|Crashpad|Service Worker/CacheStorage|Service Worker/ScriptCache|Network|logs|sentry')
 const prefs=strings('claude_desktop_config.json|config.json|Preferences|Local State|ant-device-registry.json|ant-did|buddy-tokens.json|ccd-ids.json|fcache|DIPS|DIPS-journal|Cookies|Cookies-journal|last-good-load.json|window-state.json|launch-image-pages.json|artifact-apps-installed-win32.json|slate-mooring.json|ssh-remote-server-state.json|remote-control-state.json|ready-for-second-start|mark_lastQuitCleanup|mark_launch_in_progress|declarative_performance_observer.db|declarative_performance_observer.db-journal')
 async function plan(env,inventory,options,identify) {
@@ -259,6 +270,7 @@ async function plan(env,inventory,options,identify) {
       if(protectedTarget(p)) return
       if (roots.some(r=>inside(r,p)) || packageRoots.some(r=>inside(p,r))) return
       if (fs.lstatSync(p).isDirectory()!==dir) throw Error('Unexpected type: '+p)
+      if(projectAncestor(p,u) && !inside(p,join(u,'.claude'))) throw Error('Project tree preserved: '+p)
       const snapshot=guard(p,kind)
       const s=fs.statSync(p)
       list.set(norm(p),{p,kind,dir,snapshot,ino:s.ino,size:s.size,mtime:s.mtimeMs})
@@ -326,7 +338,7 @@ async function plan(env,inventory,options,identify) {
         if(fs.lstatSync(f).isDirectory()){
           if([...caches,...strings('blob_storage|claude-code|claude-code-spare|claude-code-sessions|downloads-under-way|Extension State|File System|IndexedDB|local-agent-mode-sessions|plugin-list|rpm|scheduled-task-grants|Session Storage|Shared Dictionary|shared_proto_db|spaces-present|terminal-shell-integration|VideoDecodeStats|WebStorage|Service Worker|Dictionaries|Partitions|Storage|Network Action Predictor')].includes(n))
             add(f,'App data',true)
-        }else if(/^(ccd-.*\.json|claude-code-image-pages\.json|cowork-.*\.json|git-worktrees\.json|mark[-_].*|plan-usage-history\.json|remote-file-download-parts\.json)$/i.test(n)) add(f,'App data')
+        }else if(/^(ccd-.*\.json|claude-code-image-pages\.json|cowork-.*\.json|mark[-_].*|plan-usage-history\.json|remote-file-download-parts\.json)$/i.test(n)) add(f,'App data')
       }
     }
     for (const n of caches) add(join(d,n),'cache',true)
@@ -370,12 +382,39 @@ async function plan(env,inventory,options,identify) {
   }
   const standard=join(u,'.claude')
   if(options.full){
+    // Never descend into the temporary scratchpad. It may contain Git object stores.
+    const temp=join(local,'Temp','claude')
+    const leftover=(p,kind,signature)=>attempt(()=>{
+      if(!exists(p)||!safe(p)||projectAncestor(p,u)||protectedTarget(p)) return
+      const st=fs.lstatSync(p)
+      if(!st.isFile()||st.nlink!==1) return
+      if(signature){
+        const buf=Buffer.alloc(512),fd=fs.openSync(p,'r')
+        try{fs.readSync(fd,buf)}finally{fs.closeSync(fd)}
+        if(!signature.test(buf.toString('utf8'))) return warn('Unrecognized file preserved: '+p)
+      }
+      add(p,kind)
+    })
+    if(env.ProgramData) leftover(join(env.ProgramData,'Claude','Logs','cowork-service.log'),'Cowork log',/CoworkVMService/i)
+    leftover(join(local,'Claude-Data','README.txt'),'Desktop notice',/^This folder holds the data Claude keeps for this Windows account/)
+    attempt(()=>{
+      if(!exists(temp)||!safe(temp)) return
+      for(const name of names(temp)){
+        if(/^cache-break-state-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.json$/i.test(name))
+          leftover(join(temp,name),'Temporary state',/^\s*\{\s*"sdk"\s*:/)
+        else if(name==='s') warn('Temporary workspaces kept to protect Git data: '+join(temp,name))
+      }
+    })
     for(const d of [join(local,'Claude'),join(roaming,'Claude'),join(local,'Claude-3p'),join(local,'Claude-Data','claude_pzs8sxrjxfjjc')])
       if(exists(d)&&safe(d)&&!names(d).length) add(d,'Empty app folder',true)
-    for(const f of [join(u,'.cache','claude'),join(u,'.local','state','claude'),join(u,'.local','share','claude'),join(local,'claude-cli-nodejs'),join(local,'claude-mcp-browser-bridge-'+env.USERNAME)]){
+    for(const f of [join(u,'.cache','claude'),join(u,'.local','state','claude'),join(u,'.local','share','claude'),join(local,'claude-cli-nodejs')]){
       if(exists(f)&&!projectAncestor(f,u)) add(f,'App data',true)
     }
     for(const n of names(u)) if(/^\.claude\.json(?:\.(?:backup|bak)(?:[.-]\d+)?)?$/.test(n)) add(join(u,n),'code settings')
+  }
+  if(options.browser&&env.USERNAME&& !/[\\/:]/.test(env.USERNAME)){
+    const bridge=join(local,'claude-mcp-browser-bridge-'+env.USERNAME)
+    if(exists(bridge)&&!projectAncestor(bridge,u)) add(bridge,'App data',true)
   }
   attempt(()=>config(standard,true))
   if (!exists(standard) && exists(join(u,'.claude.json'))) {
@@ -441,9 +480,9 @@ async function plan(env,inventory,options,identify) {
   for(const item of inventory.packages) {
     const data=join(local,'Packages','Claude_pzs8sxrjxfjjc')
     if(protectedTarget(data)){warn('Protected package data: '+data);continue}
-    let occupied=false
     attempt(()=>{
-      if(exists(data)) walk(data,()=>{occupied=true})
+      if(exists(data)&&projectAncestor(data,u)) throw Error('Package inside project preserved: '+data)
+      const occupied=inspectPackage(data)
       if(occupied) list.set(item.PackageFullName,{p:item.PackageFullName,kind:'MSIX',data,dest:join(local,'DeClaude-preserved-'+Date.now())})
       else list.set(item.PackageFullName,{p:item.PackageFullName,kind:'MSIX',data})
     })
@@ -502,6 +541,18 @@ async function scanMachine(options,extraRoots=[],bridge=win,env=process.env) {
     }
   }
   result.items=result.items.filter(i=>!retained.has(i))
+  if(options.full||options.browser){
+    const extra=bridge('residue',JSON.stringify({full:!!options.full,browser:!!options.browser}))
+    result.warnings.push(...extra.warnings)
+    for(const item of extra.items){
+      if(item.kind==='Browser bridge'?!options.browser:!options.full) continue
+      if(!extra.admin && item.kind.endsWith('(admin)')){
+        result.warnings.push('Requires administrator: '+item.p)
+        continue
+      }
+      result.items.push({...item,windows:true})
+    }
+  }
   result.blockers=[...processes.values()]
   result.running=Boolean(inventory.running||result.blockers.length)
   if(result.running && !result.blockers.length) result.warnings.push('Close remaining Claude sessions manually and scan again.')
@@ -541,16 +592,21 @@ function preservePackage(p, destination) {
   }
   console.log('Verified backup saved at '+destination)
 }
-async function apply(items,removePackage) {
+async function apply(items,removePackage,bridge=win) {
   let errors=0
   for(const item of items) {
     const {p,kind,dir}=item
     try {
-      if(kind==='MSIX') {
+      if(item.windows){
+        bridge('cleanResidue',JSON.stringify({id:item.id,target:item.target,kind}))
+      }else if(kind==='MSIX') {
         if(errors) throw Error('Earlier errors, skipping package removal')
+        if(inspectPackage(item.data)&&!item.dest) throw Error('New package data. Scan again.')
         preservePackage(item.data,item.dest)
         removePackage(p)
       } else {
+        if(['Temporary state','Desktop notice','Cowork log'].includes(kind)&&projectAncestor(p,require('node:os').homedir()))
+          throw Error('Project marker appeared after preview')
         const snapshot=guard(p,kind)
         const s=fs.statSync(p)
         if(s.ino!==item.ino || s.isDirectory()!==dir || s.mtimeMs!==item.mtime || s.size!==item.size)
@@ -621,7 +677,7 @@ function indicators(items) {
 async function main() {
   if(process.platform!=='win32') throw Error('This edition supports Windows only.')
   const {values:o}=parseArgs({options:{
-    full:{type:'boolean'},database:{type:'boolean'},stopClaude:{type:'boolean'},
+    browser:{type:'boolean'},full:{type:'boolean'},database:{type:'boolean'},stopClaude:{type:'boolean'},
     protect:{type:'string',multiple:true,default:[]},scan:{type:'string',multiple:true,default:[]},desktop:{type:'string',multiple:true,default:[]},
     config:{type:'string',multiple:true,default:[]},apply:{type:'boolean'},yes:{type:'boolean'}
   }})

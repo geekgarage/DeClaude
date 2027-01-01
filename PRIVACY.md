@@ -14,6 +14,12 @@ To avoid modifying the original LevelDB during a scan, DeClaude copies the datab
 
 The portable launcher reads the packaged files to verify their integrity. DeClaude may delete selected credentials and settings. Before removing a Windows package with remaining local data, it saves a verified copy under the user's LocalAppData folder in a DeClaude-preserved directory. This copy may contain sensitive files. It stays there until you remove it. Secure the copy and check that important work is safe before deleting it.
 
+## Machine and browser options
+
+Full cleanup can inspect local service and firewall configuration and specific Windows registrations. Machine-wide removal checks for installed Claude packages across accounts. Standard scans do not require administrator access.
+
+The optional browser bridge scan checks Claude native messaging registrations and local bridge files. The separate browser helper uses the browser's browsingData permission to request origin-scoped storage removal. It does not read cookie values or browse history. Cookies include subdomains. Only enable the extra Anthropic option if you accept losing those sign-ins. Optional management permission allows extension management. The helper checks a single Claude extension ID and requests browser confirmation before uninstalling it. Remove the helper when you finish.
+
 ## Other services
 
 Downloading the release uses [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). Source installation and builds may contact npm and Node.js. Windows may independently contact Microsoft or certificate providers for app reputation, security or certificate checks. DeClaude does not send scan data to these services. Signing services are used at build time only, if enabled.

@@ -29,7 +29,7 @@ async function run(){
         preview=await unlockAndRescan(preview,options)
       }else{
       if(req.action!=='scan') throw Error('A preview is required.')
-      options={desktop:[],config:[],scan:[],protect:[],full:req.full===true,database:req.database===true}
+      options={desktop:[],config:[],scan:[],protect:[],browser:req.browser===true,full:req.full===true,database:req.database===true}
       for(const {type,p} of req.folders){
         if(!Object.hasOwn(options,type)||!Array.isArray(options[type])||!path.isAbsolute(p)||p.startsWith('\\\\')||path.dirname(p)===p||
            !fs.lstatSync(p).isDirectory()||path.resolve(p).toLowerCase()!==fs.realpathSync.native(p).toLowerCase())

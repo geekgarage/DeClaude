@@ -35,6 +35,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+      - name: Test Windows cleanup with simulated rules and services
+        run: powershell.exe -NoProfile -File .\scripts\test-leftovers.ps1
       - name: Build and verify all license notices
         run: python scripts/release.py
       - name: Check that missing notices block publication
@@ -150,6 +152,8 @@ jobs:
           Extract **DeClaude-Windows-x64.zip** and run **DeClaude.exe**. Keep the entire folder together. The compiled launcher checks bundled files before opening the read-only preview.
 
           DeClaude removes selected local Claude Desktop and Claude Code components, including recognized traces of Umber Finch, Sift and Glistening Summit. Full cleanup can remove global history, skills and plugins. The separate Local Storage option verifies a backup before removing the database. Review every selected path before confirming permanent removal. To uninstall DeClaude, close it and delete its folder.
+
+          Full cleanup checks for a disabled Cowork service and matching outbound rules. Machine-wide removal requires administrator access. Git repositories are protected. Browser cleanup is optional. See the [Chrome and Edge instructions]($base/README.md#optional-browser-cleanup) before using the included helper.
 
           **Signing status** - $status
 

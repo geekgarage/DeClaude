@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>DeClaude | Browser cleanup</title>
+<style>
+*{box-sizing:border-box}body{font:16px/1.5 system-ui;color:#162c37;background:#edf3f4;margin:0}
+main{max-width:680px;margin:5vh auto;padding:24px}header{color:#146957;font-weight:700;letter-spacing:1px}
+h1,h2{line-height:1.2;margin:.4em 0}h2{font-size:20px}section{padding:22px 26px;background:white;border-radius:14px;margin:16px 0}
+button{font:inherit;font-weight:600;background:#125c51;color:white;padding:10px 18px;border:0;border-radius:8px;cursor:pointer}
+button:hover{background:#112e36}button:disabled{opacity:.55}label{display:block;margin-bottom:12px}
+output{display:block;margin-top:12px;font-weight:600}output:empty{display:none}input{accent-color:#125c51}
+</style>
+<main><header>DeClaude</header><h1>Clean up this browser profile</h1>
+<p>Close Claude tabs first. Repeat in each profile you want to clean.</p>
+<section><h2>Claude site data</h2>
+<p>Clear cookies, local storage, IndexedDB, cache and service workers for claude.ai. Cookies include subdomains. This can sign you out and erase unsent drafts.</p>
+<label><input id="extra" type="checkbox" autocomplete="off"> Include anthropic.com and www.anthropic.com. This also clears cookies across anthropic.com, including Console sign-ins.</label>
+<button id="clear">Review site cleanup</button><output id="result" role="status"></output></section>
+<section><h2>Claude extension</h2>
+<p>Allow extension management to check the Claude extension ID. Removal requires a separate click and browser confirmation.</p>
+<button id="check">Check for Claude</button> <button id="remove" hidden>Uninstall Claude</button>
+<output id="status" role="status"></output></section>
+<p>When finished, remove this helper from Extensions and restore your previous Developer mode setting.</p>
+<button id="finish">Remove DeClaude helper</button></main>
+<script src="helper.js"></script></html>

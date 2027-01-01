@@ -16,7 +16,7 @@ Review dependency changes before updating scripts/licenses.json. Check the packa
 
 ## SignPath onboarding
 
-We submitted the DeClaude application and are awaiting SignPath approval. Keep signing disabled until approval and configuration are complete. See the [code signing policy](CODE_SIGNING.md) and [privacy policy](PRIVACY.md).
+We plan to reapply to the SignPath Foundation after DeClaude gains wider adoption. Keep signing disabled until approval and configuration are complete. See the [code signing policy](CODE_SIGNING.md) and [privacy policy](PRIVACY.md).
 
 The release job compiles the x64 launcher from launcher/DeClaude.cs with the Windows .NET Framework 4.x C# compiler. No signing certificate is required for local builds. The unsigned launcher is a separate GitHub Actions artifact. The runtime, dependencies and PowerShell scripts are never submitted for signing.
 

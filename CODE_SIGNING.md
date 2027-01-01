@@ -1,6 +1,6 @@
 # Code signing policy
 
-**Awaiting SignPath approval.** We submitted the DeClaude application to the [SignPath Foundation](https://signpath.org/). The current DeClaude.exe is unsigned. Future releases will identify which files are signed. A checksum alone cannot establish publisher identity.
+**DeClaude.exe is unsigned.** The [SignPath Foundation](https://signpath.org/) declined our initial application because the project needs more public evidence of adoption and sustained community engagement. We plan to reapply as the project gains visibility. No paid signing subscription is planned. Future releases will identify which files are signed. A checksum alone cannot establish publisher identity.
 
 ## Who is responsible
 

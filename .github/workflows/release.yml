@@ -143,7 +143,7 @@ jobs:
           test -s LICENSE
           test -s "$zip"
           hash=$(sha256sum "$zip" | cut -d ' ' -f1)
-          status="Unsigned build. SignPath signing is not enabled for this release."
+          status="Unsigned build. We plan to reapply to the SignPath Foundation once DeClaude has wider community adoption."
           if [ "$MODE" = signpath ]; then
             status="DeClaude.exe only. Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/)."
           fi

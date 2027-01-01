@@ -49,9 +49,16 @@ function Get-ClaudeResidue([bool]$Full,[bool]$Browser){
     if($Full){
         $svc=Get-CimInstance Win32_Service -Filter "Name='CoworkVMService'"
         if($svc){
-            $bin=$svc.PathName.Trim('"')
-            if($svc.DisplayName -eq 'Claude' -and $svc.State -eq 'Stopped' -and $svc.StartMode -eq 'Disabled' -and (Test-ClaudePackageBinary $bin -ServiceOnly)){
-                $items+=[pscustomobject]@{kind='Disabled service (admin)';id='CoworkVMService';p="CoworkVMService - $bin";target=$bin}
+            $bin=([string]$svc.PathName).Trim('"')
+            $reg='HKLM:\SYSTEM\CurrentControlSet\Services\CoworkVMService'
+            if(!(Test-Path -LiteralPath $reg)){
+                $warnings+='CoworkVMService is still cached. Restart Windows, then rescan.'
+            }elseif($svc.DisplayName -eq 'Claude' -and $svc.State -eq 'Stopped' -and $svc.StartMode -eq 'Disabled' -and (Test-ClaudePackageBinary $bin -ServiceOnly)){
+                if((Get-ItemProperty -LiteralPath $reg).Type -eq 528){
+                    $warnings+='Windows manages this packaged service. After uninstalling Claude, run Repair Cowork service as administrator to check for an orphan.'
+                }else{
+                    $items+=[pscustomobject]@{kind='Disabled service (admin)';id='CoworkVMService';p="CoworkVMService - $bin";target=$bin}
+                }
             }else{$warnings+='CoworkVMService is active or unrecognized. Service preserved.'}
         }
         try{

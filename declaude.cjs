@@ -515,6 +515,14 @@ function processLabel(proc) {
   return proc.name+' (PID '+proc.id+') '+(proc.path||'path unavailable')
 }
 async function scanMachine(options,extraRoots=[],bridge=win,env=process.env) {
+  if(options.repair){
+    if(options.full||options.browser||options.database||options.stopClaude||['desktop','config','scan','protect'].some(k=>options[k]?.length))
+      throw Error('Run Cowork repair separately from all other cleanup options.')
+    const state=bridge('repairCheck')
+    return {running:false,blockers:[],warnings:state.warning?[state.warning]:[],items:state.package?[{
+      kind:'Cowork repair (admin)',p:'CoworkVMService - '+state.package+' ('+state.count+' registry entries)',target:state.package
+    }]:[]}
+  }
   const inventory=bridge('inventory')
   inventory.roots.push(...extraRoots)
   const result=await plan(env,inventory,{...options,lockCheck:true},fs=>bridge('identify',JSON.stringify(fs))||[])
@@ -597,6 +605,12 @@ async function apply(items,removePackage,bridge=win) {
   for(const item of items) {
     const {p,kind,dir}=item
     try {
+      if(kind==='Cowork repair (admin)'){
+        const report=bridge('repairApply',item.target)
+        if(!report?.backup||!report.restart) throw Error('Unexpected repair result. Rescan.')
+        console.log('Registration removed. Restart Windows and rescan to verify. Backup: '+report.backup)
+        continue
+      }
       if(item.windows){
         bridge('cleanResidue',JSON.stringify({id:item.id,target:item.target,kind}))
       }else if(kind==='MSIX') {
@@ -677,7 +691,7 @@ function indicators(items) {
 async function main() {
   if(process.platform!=='win32') throw Error('This edition supports Windows only.')
   const {values:o}=parseArgs({options:{
-    browser:{type:'boolean'},full:{type:'boolean'},database:{type:'boolean'},stopClaude:{type:'boolean'},
+    repair:{type:'boolean'},browser:{type:'boolean'},full:{type:'boolean'},database:{type:'boolean'},stopClaude:{type:'boolean'},
     protect:{type:'string',multiple:true,default:[]},scan:{type:'string',multiple:true,default:[]},desktop:{type:'string',multiple:true,default:[]},
     config:{type:'string',multiple:true,default:[]},apply:{type:'boolean'},yes:{type:'boolean'}
   }})
@@ -702,9 +716,14 @@ async function main() {
     console.log('  '+(kind==='leveldb'?keyAction(keys):kind)+'  '+p)
     if(dest) console.log('  Verified backup required before removal: '+dest)
   }
-  const hits=indicators(result.items)
-  console.log('Plain-text indicators in targeted data: '+(hits.join(', ')||'none observed'))
-  console.log('Matches do not establish execution. Compressed or encrypted data can hide markers.')
+  if(o.repair) console.log('Only orphaned Cowork service registrations are checked. Repair backs up the keys. Restart Windows manually after repair.')
+  if(o.repair){
+    if(!result.items.length&&!result.warnings.length) console.log('CoworkVMService is absent.')
+  }else{
+    const hits=indicators(result.items)
+    console.log('Plain-text indicators in targeted data: '+(hits.join(', ')||'none observed'))
+    console.log('Matches do not establish execution. Compressed or encrypted data can hide markers.')
+  }
   for(const warning of result.warnings) console.warn('Review: '+warning)
   console.log(result.items.length+' actions, '+result.warnings.length+' items for review.')
   if(result.running) console.warn('Close Claude Desktop and Claude Code before cleanup.')
@@ -714,10 +733,10 @@ async function main() {
   if(result.running) throw Error('Claude is running.')
   if(!o.yes) {
     const rl=createInterface({input:process.stdin,output:process.stdout})
-    try {if((await rl.question('Permanent removal, including local sign-in and settings. Type REMOVE to continue: '))!=='REMOVE') return}
+    try {if((await rl.question(o.repair?'Back up and remove verified orphan service registrations. Type REMOVE to continue: ':'Permanent removal, including local sign-in and settings. Type REMOVE to continue: '))!=='REMOVE') return}
     finally {rl.close()}
   }
-  if(win('inventory').running) throw Error('Claude is running.')
+  if(!o.repair&&win('inventory').running) throw Error('Claude is running.')
   const errors=await apply(result.items,p=>win('remove',p))
   console.log('Completed with '+errors+' errors. Review any skipped paths above.')
   if(errors) process.exitCode=1

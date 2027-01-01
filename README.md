@@ -50,7 +50,21 @@ DeClaude looks for direct references to installed Claude tools in known local pr
 
 Full cleanup also offers recognized Cowork logs, Claude Desktop's data-folder notice, temporary SDK state and two current-user notification and background registrations. Temporary scratchpads, Git object stores, Copilot marketplaces, other apps' icon caches and Windows-managed package records stay in place.
 
-Start with a normal preview. For machine-wide leftovers, remove Claude first, then run DeClaude as administrator under the same Windows account and rescan with **Full cleanup**. Review the exact disabled Cowork service and outbound firewall rules. Each target is rechecked before removal. A registered Claude package on any account blocks service and firewall changes. DeClaude does not request elevation automatically or change security policy.
+Start with a normal preview. For machine-wide leftovers, remove Claude first, then run DeClaude as administrator under the same Windows account and rescan with **Full cleanup**. Review the exact disabled Cowork service and outbound firewall rules. Use the separate repair below if Windows manages the service as part of an MSIX package. Each target is rechecked before removal. A registered Claude package on any account blocks service and firewall changes. DeClaude does not request elevation automatically or change security policy.
+
+### Repair Cowork service
+
+Only use this after Claude Desktop has been uninstalled. If Windows still lists **CoworkVMService**, try a normal restart first. A packaged service can be owned by Windows AppX deployment, so standard service deletion can return access denied even for an administrator.
+
+1. Run DeClaude as administrator, select **Repair Cowork service** and click **Check service**. This mode excludes every other cleanup action.
+2. Review the package and registration count. This is a targeted registry repair outside the standard Windows uninstaller. DeClaude verifies the stopped, disabled service, exact Claude package identity, missing package files, absence of dependent services and absence of installed or provisioned Claude packages. It refuses to modify an unrecognized service.
+3. If you confirm, DeClaude exports the service key and its matching Application event source, when present, to separate .reg files under **%LOCALAPPDATA%\DeClaude-preserved-Cowork-&lt;GUID&gt;**. It compares a second export before removing the registrations. Keep the backup path from the report. Exports contain registry data, not a complete system restore point. An interrupted repair can leave partial changes.
+4. **Restart Windows**, then repeat the check. Windows can still list a cached service before restart. A successful post-restart check finds neither registration nor service. DeClaude never restarts Windows automatically. It does not erase historical event logs or change service permissions.
+
+PowerShell preview and confirmed repair in the extracted ZIP
+
+    .\DeClaude.ps1 -RepairCoworkService
+    .\DeClaude.ps1 -RepairCoworkService -Apply
 
 ### Optional browser cleanup
 

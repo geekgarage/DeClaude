@@ -50,3 +50,44 @@ $script:admin=$true
 Remove-ClaudeResidue $req
 if($script:deleted -ne 2){throw 'Service removal failed'}
 'Windows residue checks passed'
+
+# Test the orphan repair offline. Override every registry writer and all package reads.
+. "$PSScriptRoot\..\cowork.ps1"
+$identity=[pscustomobject]@{Name='CoworkVMService';DisplayName='Claude';State='Stopped';StartMode='Disabled';ProcessId=0;PathName=$svc}
+$entry=[pscustomobject]@{ImagePath=$svc;Start=4;Type=528;DisplayName='Claude';PackageFullName='Claude_19.1.0.0_x64__pzs8sxrjxfjjc';AppUserModelId='Claude_pzs8sxrjxfjjc!Claude'}
+if(!(Test-CoworkIdentity $identity $entry)){throw 'Missing service match'}
+$identity.State='Running'
+if(Test-CoworkIdentity $identity $entry){throw 'Running service matched'}
+$identity.State='Stopped'
+$entry.PackageFullName='Claude_18.1.0.0_x64__pzs8sxrjxfjjc'
+if(Test-CoworkIdentity $identity $entry){throw 'Package mismatch accepted'}
+$script:fixtureRoot=Join-Path ([IO.Path]::GetTempPath()) ('cowork-test-'+[guid]::NewGuid())
+$null=New-Item -ItemType Directory -Path $script:fixtureRoot
+function Get-CoworkBackupRoot { $script:fixtureRoot }
+function Get-CoworkRepair {
+    $script:checks++
+    $pkg=if($script:scenario -eq 'changed' -and $script:checks -gt 1){'new'}else{'fixture'}
+    [pscustomobject]@{package=$pkg;keys=@('service','event');children=@()}
+}
+function Export-CoworkKey($Key,$Path,$Children){
+    if($script:scenario -eq 'error' -and $Key -eq 'event'){throw 'backup error'}
+    Set-Content -LiteralPath $Path -Value 'fixture'
+    if($script:scenario -eq 'hash' -and $Path -match 'check-'){return 'bad'}
+    return 'hash'
+}
+function Remove-CoworkRegistration($Key){$script:removed+=$Key}
+try{
+    foreach($scenario in 'error','changed','hash','success'){
+        $script:checks=0
+        $script:removed=@()
+        $failed=$false
+        try{$result=Invoke-CoworkRepair 'fixture'}catch{$failed=$true}
+        if($scenario -eq 'success'){
+            if($failed -or !$result.restart -or ($script:removed -join ',') -ne 'service,event'){throw 'Expected repair and restart'}
+        }elseif(!$failed -or $script:removed.Count){throw "Unsafe repair: $scenario"}
+    }
+}finally{
+    $resolved=(Resolve-Path -LiteralPath $script:fixtureRoot).Path
+    if($resolved -eq $script:fixtureRoot -and (Split-Path $resolved -Leaf) -like 'cowork-test-*'){Remove-Item -LiteralPath $resolved -Force -Recurse}
+}
+'Cowork repair safeguards passed'

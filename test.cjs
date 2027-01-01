@@ -388,3 +388,31 @@ test('browser bridge files stay out of Full cleanup unless explicitly requested'
   assert.equal(await apply(items),1)
   assert.ok(fs.existsSync(marker))
 })
+test('Cowork repair isolates the service, reuses preview identity and reports pending restart',async()=>{
+  const {scanMachine}=require('./declaude.cjs')
+  const calls=[]
+  let state={package:'Claude_1.2.3.4_x64__pzs8sxrjxfjjc',count:2}
+  const bridge=(mode,input)=>{
+    calls.push(mode)
+    if(mode==='repairCheck') return state
+    if(mode==='repairApply'){
+      assert.equal(input,state.package)
+      return {backup:'fixture',restart:true}
+    }
+    throw Error('Unexpected cleanup scope')
+  }
+  for(const opt of [{full:true},{browser:true},{database:true},{scan:['folder']},{stopClaude:true}])
+    await assert.rejects(scanMachine({...opt,repair:true},[],bridge),/separately/)
+  const scan=()=>scanMachine({repair:true},[],bridge)
+  const {items}=await scan()
+  assert.equal(items.length,1)
+  assert.equal(await apply(items,null,bridge),0)
+  assert.deepEqual(calls,['repairCheck','repairApply'])
+  state={warning:'Restart Windows'}
+  const pending=await scan()
+  assert.equal(pending.items.length,0)
+  assert.deepEqual(pending.warnings,['Restart Windows'])
+  state={package:null,count:0}
+  const clean=await scan()
+  assert.equal(clean.items.length+clean.warnings.length,0)
+})

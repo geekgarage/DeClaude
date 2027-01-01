@@ -14,7 +14,7 @@ try {
     if (!(Test-Path -LiteralPath "$PSScriptRoot\node_modules\classic-level")) { throw 'Dependencies are missing. Use the portable ZIP or follow the README setup instructions.' }
     $window=[Windows.Markup.XamlReader]::Parse([IO.File]::ReadAllText("$PSScriptRoot\Desktop.xaml"))
     $ui=@{}
-    foreach ($name in 'Full','Database','Browser','Helper','Scan','AddFolder','RemoveFolder','Folders','FolderType','Heading','Status','Intro','Review','Progress','Toggle','Report','Count','Results','Warnings','Indicators','Clean','Note') {
+    foreach ($name in 'Full','Database','Browser','Helper','Repair','Scan','AddFolder','RemoveFolder','Folders','FolderType','Heading','Status','Intro','Review','Progress','Toggle','Report','Count','Results','Warnings','Indicators','Clean','Note') {
         $ui[$name]=$window.FindName($name)
         if (!$ui[$name]) { throw "Missing control $name" }
     }
@@ -32,7 +32,10 @@ function Stop-Preview {
 function Set-Phase($value) {
     $script:phase=$value
     $busy=$value -in 'scanning','applying','unlocking'
-    foreach($key in 'Full','Database','Browser','Helper','Scan','AddFolder','RemoveFolder','FolderType','Folders','Toggle','Results') { $ui[$key].IsEnabled=!$busy }
+    foreach($key in 'Full','Database','Browser','Helper','Repair','Scan','AddFolder','RemoveFolder','FolderType','Folders','Toggle','Results') { $ui[$key].IsEnabled=!$busy }
+    if($ui.Repair.IsChecked){
+        foreach($key in 'Full','Database','Browser','Helper','AddFolder','RemoveFolder','FolderType','Folders'){ $ui[$key].IsEnabled=$false }
+    }
     $ui.Progress.IsIndeterminate=$busy
     $ui.Progress.Visibility=if($busy){'Visible'}else{'Hidden'}
     $ui.Clean.IsEnabled=$false
@@ -52,6 +55,12 @@ function Reset-View {
     $ui.Scan.Content='Scan this PC'
     $ui.Clean.Content='Review removal'
     if($ui.Full.IsChecked){ $ui.Note.Text='Full cleanup removes Claude history, global settings, plugins and skill workspaces.' }
+    if($ui.Repair.IsChecked){
+        $ui.Heading.Text='Cowork service repair'
+        $ui.Status.Text='Administrator scan for an orphaned Claude MSIX service only.'
+        $ui.Note.Text='Registry backup required. Restart Windows manually after repair.'
+        $ui.Scan.Content='Check service'
+    }
 }
 function Update-Selection {
     $n=@($script:boxes | Where-Object IsChecked).Count
@@ -94,6 +103,14 @@ function Show-Preview($data) {
         $ui.Status.Text='Review the process list and rescan before selecting files.'
     }
     $ui.Indicators.Text=if($data.hits.Count){'Text matches: '+($data.hits -join ', ')+'. A match does not prove execution.'}else{'No readable tracking markers found in the inspected data.'}
+    if($ui.Repair.IsChecked){
+        $ui.Indicators.Text='Only CoworkVMService is in scope. No project or browser cleanup.'
+        if($data.items.Count){
+            $ui.Note.Text='The repair exports the registry entries before removal. Restart Windows afterward.'
+        }elseif(!$data.warnings.Count){
+            $ui.Report.Text='No CoworkVMService registration or running service was found.'
+        }
+    }
     if($data.warnings.Count){
         $ui.Warnings.Content="View warnings ($($data.warnings.Count))"
         $ui.Warnings.Visibility='Visible'
@@ -139,6 +156,10 @@ function Show-Report($heading,$summary,$details) {
     $ui.Report.ScrollToHome()
     $ui.Scan.Content='Scan again'
     $ui.Note.Text='Run a fresh scan to check remaining items.'
+    if($ui.Repair.IsChecked -and $details -match 'Registration removed'){
+        $ui.Heading.Text='Restart required'
+        $ui.Note.Text='Restart Windows when ready. Run Repair Cowork service again to verify.'
+    }
 }
 function Send-Request($request) {
     $bytes=[Text.Encoding]::UTF8.GetBytes(($request | ConvertTo-Json -Compress -Depth 5))
@@ -162,6 +183,10 @@ function Start-Preview {
     $script:worker.StartInfo=$info
     [void]$script:worker.Start()
     $script:errTask=$script:worker.StandardError.ReadToEndAsync()
+    if($ui.Repair.IsChecked){
+        Send-Request @{action='scan';folders=@();repair=$true}
+        return
+    }
     Send-Request @{action='scan';folders=@($ui.Folders.Items);browser=[bool]$ui.Browser.IsChecked;full=[bool]$ui.Full.IsChecked;database=[bool]$ui.Database.IsChecked}
 }
 function Read-Response {
@@ -181,6 +206,12 @@ $ui.Toggle.Add_Click({
     $value=$ui.Toggle.Content -eq 'Select all'
     foreach($box in $script:boxes){$box.IsChecked=$value}
     Update-Selection
+})
+$ui.Repair.Add_Click({
+    if($ui.Repair.IsChecked){
+        $ui.Full.IsChecked=$ui.Database.IsChecked=$ui.Browser.IsChecked=$false
+    }
+    Reset-View
 })
 $ui.Full.Add_Click({Reset-View})
 $ui.Browser.Add_Click({Reset-View})
@@ -253,6 +284,9 @@ $ui.Clean.Add_Click({
     if(@($script:response.items | Where-Object {$_.id -in $ids -and $_.category -like '*(admin)'}).Count){$msg+=[Environment]::NewLine*2+'Selected service or firewall changes affect this PC. Other accounts may also be affected.'}
     if($ui.Full.IsChecked){$msg+=[Environment]::NewLine*2+'Full cleanup includes selected global Claude data, conversations, memory, skills, plugin installations and skill workspaces. These are not backed up.'}
     if(@($script:response.items | Where-Object {$_.id -in $ids -and $_.category -eq 'Local Storage'}).Count){$msg+=[Environment]::NewLine*2+'The entire selected Local Storage database will be backed up and removed, including non-tracking records.'}
+    if($ui.Repair.IsChecked){
+        $msg='Back up and remove only the orphaned CoworkVMService registry entries? This is a machine-wide registry repair outside the standard Windows uninstaller. You must restart Windows manually and rescan afterward.'
+    }
     if([Windows.MessageBox]::Show($window,$msg,'Confirm cleanup','YesNo','Warning','No') -ne 'Yes'){return}
     try {
         Set-Phase 'applying'
@@ -267,7 +301,7 @@ $window.Add_Closing({param($sender,$eventArgs)
 })
 if($SmokeTest){
     try{
-        if($ui.Browser.IsChecked -or $ui.Database.IsChecked -or $ui.Full.IsChecked){throw 'Cleanup options must default to off'}
+        if($ui.Repair.IsChecked -or $ui.Browser.IsChecked -or $ui.Database.IsChecked -or $ui.Full.IsChecked){throw 'Cleanup options must default to off'}
         [void]$ui.Folders.Items.Add([pscustomobject]@{type='scan';p=$PSScriptRoot;label='Test'})
         Start-Preview
         $timer.Stop()
@@ -283,6 +317,13 @@ if($SmokeTest){
         }
         $ui.Toggle.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)))
         if($ui.Clean.IsEnabled){throw 'Empty selection enabled cleanup'}
+        $ui.Repair.IsChecked=$true
+        Reset-View
+        if($ui.Full.IsEnabled -or $ui.Database.IsEnabled -or $ui.Browser.IsEnabled){throw 'Repair must be isolated'}
+        Show-Report 'Cleanup report' 'Test' @('Registration removed. Restart Windows.')
+        if($ui.Heading.Text -ne 'Restart required'){throw 'Missing restart instruction'}
+        $ui.Repair.IsChecked=$false
+        Reset-View
         Write-Output 'GUI preview and selection passed'
     }finally{Stop-Preview}
 }else{[void]$window.ShowDialog()}

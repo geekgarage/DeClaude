@@ -155,6 +155,8 @@ jobs:
 
           Full cleanup checks for a disabled Cowork service and matching outbound rules. Machine-wide removal requires administrator access. Git repositories are protected. Browser cleanup is optional. See the [Chrome and Edge instructions]($base/README.md#optional-browser-cleanup) before using the included helper.
 
+          **Repair Cowork service** is an isolated administrator option for a stopped, disabled orphan left after Claude Desktop uninstall. It verifies registry backups before removal. Restart Windows manually and rescan to verify. [Repair instructions]($base/README.md#repair-cowork-service)
+
           **Signing status** - $status
 
           [Code signing policy]($base/CODE_SIGNING.md) · [Privacy policy]($base/PRIVACY.md)

@@ -1,7 +1,20 @@
-param([ValidateSet('inventory','identify','remove','locks','stop','residue','cleanResidue')][string]$Mode = 'inventory')
+param([ValidateSet('inventory','identify','remove','locks','stop','residue','cleanResidue','repairCheck','repairApply')][string]$Mode = 'inventory')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
+if($Mode -in 'repairCheck','repairApply'){
+    . "$PSScriptRoot\cowork.ps1"
+    if($Mode -eq 'repairCheck'){
+        try{
+            $plan=Get-CoworkRepair
+            [pscustomobject]@{package=$plan.package;count=@($plan.keys | Where-Object {$_}).Count} | ConvertTo-Json -Compress
+        }catch{[pscustomobject]@{warning=$_.Exception.Message} | ConvertTo-Json -Compress}
+    }else{
+        $package=[Console]::In.ReadToEnd()
+        Invoke-CoworkRepair $package | ConvertTo-Json -Compress
+    }
+    exit
+}
 if ($Mode -in 'residue','cleanResidue') {
     . "$PSScriptRoot\leftovers.ps1"
     $request=[Console]::In.ReadToEnd() | ConvertFrom-Json

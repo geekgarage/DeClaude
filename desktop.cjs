@@ -29,7 +29,7 @@ async function run(){
         preview=await unlockAndRescan(preview,options)
       }else{
       if(req.action!=='scan') throw Error('A preview is required.')
-      options={desktop:[],config:[],scan:[],protect:[],browser:req.browser===true,full:req.full===true,database:req.database===true}
+      options={repair:req.repair===true,desktop:[],config:[],scan:[],protect:[],browser:req.browser===true,full:req.full===true,database:req.database===true}
       for(const {type,p} of req.folders){
         if(!Object.hasOwn(options,type)||!Array.isArray(options[type])||!path.isAbsolute(p)||p.startsWith('\\\\')||path.dirname(p)===p||
            !fs.lstatSync(p).isDirectory()||path.resolve(p).toLowerCase()!==fs.realpathSync.native(p).toLowerCase())
@@ -40,13 +40,13 @@ async function run(){
       }
       const hits=indicators(preview.items)
       send({state:'ready',items:preview.items.map(({kind,p,dest,keys},id)=>({id,p,category:groups[kind]||kind,
-        detail:kind==='Code profile'?'Remove global data including saved history and tools':kind==='Local Storage'?'Remove entire database after backup to '+dest:kind==='leveldb'?keyAction(keys):dest?'Backup before uninstall to '+dest:kind==='MSIX'?'Uninstall current user package':'Remove '+kind})),
+        detail:kind==='Cowork repair (admin)'?'Back up and remove orphan registration. Restart required':kind==='Code profile'?'Remove global data including saved history and tools':kind==='Local Storage'?'Remove entire database after backup to '+dest:kind==='leveldb'?keyAction(keys):dest?'Backup before uninstall to '+dest:kind==='MSIX'?'Uninstall current user package':'Remove '+kind})),
         hits,warnings:[...preview.warnings,...log],running:preview.running,blockers:preview.blockers.map(processLabel)})
       log.length=0
     }else{
       if(preview.running) throw Error('Close Claude and rescan.')
       const items=select(preview.items,req)
-      if(win('inventory').running) throw Error('Close Claude and scan again.')
+      if(!options.repair&&win('inventory').running) throw Error('Close Claude and scan again.')
       const errors=await apply(items,p=>win('remove',p))
       send({state:'done',errors,log})
       break

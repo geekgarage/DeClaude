@@ -20,6 +20,8 @@ Full cleanup can inspect local service and firewall configuration and specific W
 
 The optional browser bridge scan checks Claude native messaging registrations and local bridge files. The separate browser helper uses the browser's browsingData permission to request origin-scoped storage removal. It does not read cookie values or browse history. Cookies include subdomains. Only enable the extra Anthropic option if you accept losing those sign-ins. Optional management permission allows extension management. The helper checks a single Claude extension ID and requests browser confirmation before uninstalling it. Remove the helper when you finish.
 
+The separate Cowork repair checks all-user and provisioned package inventory and the Windows service configuration. Before deleting registrations, it saves local registry exports under LocalAppData in a DeClaude-preserved-Cowork folder. These exports may contain machine-specific paths and identifiers. Keep them private.
+
 ## Other services
 
 Downloading the release uses [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). Source installation and builds may contact npm and Node.js. Windows may independently contact Microsoft or certificate providers for app reputation, security or certificate checks. DeClaude does not send scan data to these services. Signing services are used at build time only, if enabled.

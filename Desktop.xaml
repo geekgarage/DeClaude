@@ -48,6 +48,7 @@
      <TextBlock Text="Back up the whole database before removing it." Foreground="#C5D8DB" FontSize="12"/>
      <CheckBox Name="Browser" Content="Claude browser bridges" Foreground="White" FontWeight="SemiBold" Margin="0,12,0,4"/>
      <Button Name="Helper" Content="Site data and extension..." Background="#27505A" Foreground="White" FontSize="12" Margin="0,4,0,0"/>
+     <CheckBox Name="Repair" Content="Repair Cowork service" Foreground="White" FontWeight="SemiBold" Margin="0,14,0,0" ToolTip="Separate administrator scan for a stopped, disabled service left behind after uninstall. Back up first and restart afterward."/>
      <TextBlock Text="Project folders are protected." Foreground="#87E5C5" FontSize="13" Margin="0,14,0,0"/>
     </StackPanel>
     <ListBox Name="Folders" Background="Transparent" BorderThickness="0" Foreground="White" FontSize="12" ScrollViewer.HorizontalScrollBarVisibility="Disabled">

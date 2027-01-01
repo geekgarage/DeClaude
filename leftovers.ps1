@@ -24,6 +24,45 @@ function Get-ClaudeRegistryTargets([bool]$Full,[bool]$Browser){
         }
     }
 }
+# Accept only the standard per-user Claude Code protocol and its exact four-key layout.
+function Get-StaleClaudeHandler($Hive=[Microsoft.Win32.Registry]::CurrentUser,
+    $ProfileDir=[Environment]::GetFolderPath('UserProfile')){
+    $sub='Software\Classes\claude-cli'
+    $exe=Join-Path $ProfileDir '.local\bin\claude.exe'
+    $command='"'+$exe+'" --handle-uri "%1"'
+    $paths=@($sub,"$sub\shell","$sub\shell\open","$sub\shell\open\command")
+    for($i=0;$i -lt $paths.Count;$i++){
+        $key=$Hive.OpenSubKey($paths[$i])
+        if(!$key -and $i -eq 0){return}
+        try{
+            if(!$key -or $key.SubKeyCount -ne @(1,1,1,0)[$i] -or $key.ValueCount -ne @(2,0,0,1)[$i]){
+                throw 'Unrecognized claude-cli registration. Preserved.'
+            }
+            if($i -eq 0 -and ($key.GetValue('') -cne 'URL:Claude Code URL Handler' -or
+                $key.GetValue('URL Protocol') -cne '' -or $key.GetValueKind('') -ne 'String' -or
+                $key.GetValueKind('URL Protocol') -ne 'String')){
+                throw 'Unrecognized claude-cli protocol. Preserved.'
+            }
+            if($i -eq 3 -and ($key.GetValue('') -cne $command -or $key.GetValueKind('') -ne 'String')){
+                throw 'Unrecognized claude-cli command. Preserved.'
+            }
+        }finally{if($key){$key.Close()}}
+    }
+    if(Test-Path -LiteralPath $exe -ErrorAction Stop){return}
+    [pscustomobject]@{kind='Stale Claude Code URL handler';id=$sub;p="HKCU\$sub";target=$command}
+}
+function Remove-StaleClaudeHandler($Item,$Hive=[Microsoft.Win32.Registry]::CurrentUser,
+    $ProfileDir=[Environment]::GetFolderPath('UserProfile')){
+    $current=Get-StaleClaudeHandler $Hive $ProfileDir
+    if(!$current -or $current.id -cne $Item.id -or $current.target -cne $Item.target){
+        throw 'Claude URL handler changed. Scan again.'
+    }
+    # Delete one leaf at a time. Never recursively delete an unfamiliar registration.
+    $sub=$current.id
+    foreach($path in "$sub\shell\open\command","$sub\shell\open","$sub\shell",$sub){
+        $Hive.DeleteSubKey($path,$true)
+    }
+}
 function Get-ClaudeResidue([bool]$Full,[bool]$Browser){
     $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     $warnings=@()
@@ -47,6 +86,10 @@ function Get-ClaudeResidue([bool]$Full,[bool]$Browser){
         }finally{$key.Close()}
     }
     if($Full){
+        try{
+            $handler=Get-StaleClaudeHandler
+            if($handler){$items+=$handler}
+        }catch{$warnings+="Claude URL handler preserved. $($_.Exception.Message)"}
         $svc=Get-CimInstance Win32_Service -Filter "Name='CoworkVMService'"
         if($svc){
             $bin=([string]$svc.PathName).Trim('"')
@@ -93,6 +136,7 @@ function Remove-ClaudeResidue($Request){
         }
     }
     switch($item.kind){
+        'Stale Claude Code URL handler' { Remove-StaleClaudeHandler $item }
         'Disabled service (admin)' {
             Remove-DisabledClaudeService
         }

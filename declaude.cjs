@@ -145,12 +145,34 @@ function scratchFolders(p){
   })
   return folders
 }
+// Only generated children of LocalAppData\Temp\claude. Never enter "s".
+const tempName=/^(?:bash-edit-diff|bundled-skills|fswatch-probe-[a-z0-9]{6}|[a-f0-9]{16}|[a-z]--[^\\/:]+-claude-sandbox-status-[a-z0-9]{6})$/i
+function emptyTempFolders(p){
+  const folders=[]
+  const reject=f=>{throw Error('Preserved nonempty or unknown Claude temp folder: '+f)}
+  if(names(dirname(p)).some(n=>/^(?:.*\.git|\.git.*|objects|refs)$/i.test(n))) reject(p)
+  if(!tempName.test(basename(p)) || basename(dirname(p))!=='claude' ||
+     basename(dirname(dirname(p)))!=='Temp') reject(p)
+  walk(p,reject,d=>{
+    const n=basename(d)
+    if(dirname(d)===p){
+      const root=basename(p)
+      if(/^[a-f0-9]{16}$/i.test(root) && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(n)) reject(d)
+      if(/^bundled-skills$/i.test(root) && !/^\d+\.\d+\.\d+/.test(n)) reject(d)
+    }
+    if(d!==p && (protectedName.test(n)||/^(\.git.*|.*\.git|objects|refs|hooks|gitdir|\.hg|\.svn|\.claude|\.vscode|\.idea)$/i.test(n))) reject(d)
+    folders.push(d)
+    return true
+  })
+  return folders
+}
 function guard(p, kind) {
   if (!safe(p) || dirname(p)===p || inside(__dirname,p)) throw Error('Unsafe path: '+p)
   if (!fs.statSync(p).isDirectory()) {
     if (fs.statSync(p).nlink>1 && kind!=='binary') throw Error('Shared file: '+p)
     return
   }
+  if(kind==='Empty Claude temp folders') return emptyTempFolders(p)
   if(kind==='Empty scratch folders') return scratchFolders(p)
   if(kind==='Code profile'||kind==='Claude tools'||kind==='App data') return fullGuard(p,kind)
   if(kind==='Local Storage') kind='leveldb'
@@ -399,7 +421,11 @@ async function plan(env,inventory,options,identify) {
     leftover(join(local,'Claude-Data','README.txt'),'Desktop notice',/^This folder holds the data Claude keeps for this Windows account/)
     attempt(()=>{
       if(!exists(temp)||!safe(temp)) return
-      for(const name of names(temp)){
+      if(projectMarker(temp)||projectAncestor(temp,u)) return
+      const children=names(temp)
+      if(!children.length) add(temp,'Empty app folder',true)
+      for(const name of children){
+        if(tempName.test(name)){add(join(temp,name),'Empty Claude temp folders',true);continue}
         if(/^cache-break-state-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.json$/i.test(name))
           leftover(join(temp,name),'Temporary state',/^\s*\{\s*"sdk"\s*:/)
         else if(name==='s') warn('Temporary workspaces kept to protect Git data: '+join(temp,name))
@@ -505,6 +531,8 @@ async function plan(env,inventory,options,identify) {
     for(const item of result.items) {
       item.prune=parents.filter(d=>inside(item.p,d)&&!protectedTarget(d))
       if(item.kind==='Local Storage') item.prune.unshift(dirname(item.p))
+      if(['Temporary state','Empty Claude temp folders'].includes(item.kind)&&!protectedTarget(dirname(item.p)))
+        item.prune.push(dirname(item.p))
     }
   }
   if(options.lockCheck) result.dbPaths=dbPaths
@@ -619,7 +647,7 @@ async function apply(items,removePackage,bridge=win) {
         preservePackage(item.data,item.dest)
         removePackage(p)
       } else {
-        if(['Temporary state','Desktop notice','Cowork log'].includes(kind)&&projectAncestor(p,require('node:os').homedir()))
+        if(['Temporary state','Desktop notice','Cowork log','Empty Claude temp folders','Empty app folder'].includes(kind)&&projectAncestor(p,require('node:os').homedir()))
           throw Error('Project marker appeared after preview')
         const snapshot=guard(p,kind)
         const s=fs.statSync(p)
@@ -637,7 +665,7 @@ async function apply(items,removePackage,bridge=win) {
           console.log('Removed '+count+' tracking key'+(count===1?'':'s')+' and checked other records: '+p)
           continue
         }
-        if(kind==='Empty scratch folders'){
+        if(kind==='Empty scratch folders'||kind==='Empty Claude temp folders'){
           if(!Array.isArray(snapshot)||JSON.stringify(snapshot)!==JSON.stringify(item.snapshot))
             throw Error('Workspace changed since preview')
           // Nonrecursive removal leaves any newly created content intact.

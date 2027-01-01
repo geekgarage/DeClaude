@@ -52,6 +52,11 @@ Full cleanup also offers recognized Cowork logs, Claude Desktop's data-folder no
 
 Start with a normal preview. For machine-wide leftovers, remove Claude first, then run DeClaude as administrator under the same Windows account and rescan with **Full cleanup**. Review the exact disabled Cowork service and outbound firewall rules. Use the separate repair below if Windows manages the service as part of an MSIX package. Each target is rechecked before removal. A registered Claude package on any account blocks service and firewall changes. DeClaude does not request elevation automatically or change security policy.
 
+Two more items are available in **Full cleanup** starting with v1.4.2.
+
+- **Stale Claude Code URL handler** removes the current user's `HKCU\Software\Classes\claude-cli` registration only when the label, keys and command match Claude Code and `%USERPROFILE%\.local\bin\claude.exe` is missing. Live, customized and ambiguous registrations stay in place. If Claude Code was still installed during the scan, rescan after uninstalling it.
+- **Empty Claude temp folders** checks `%LOCALAPPDATA%\Temp\claude` for generated session, bundled skill, filesystem probe, sandbox status and diff folders. It skips trees containing files, links or Git markers, respects protected paths, and never enters `claude\s`. Each directory is removed only if empty. A new file or project marker cancels cleanup of that tree.
+
 ### Repair Cowork service
 
 **Tested and confirmed after reboot in v1.4.1.** On the Windows PC we tested, DeClaude removed the orphaned `CoworkVMService` registration and its Application event source. After a reboot, `sc.exe query CoworkVMService` returned error 1060 (service not installed). DeClaude also confirmed the service was absent, and both registry entries were gone.
@@ -164,7 +169,7 @@ A string match does not establish that a component ran or transmitted data. Comp
 npm.cmd test
 ```
 
-Tests use temporary directories, synthetic installation data and a real disposable LevelDB. Windows package removal is mocked. The tests never uninstall a real package. The PowerShell command-line launcher passes options to declaude.cjs. windows.ps1 provides Windows inventory, executable identification and package removal. The lockfile pins dependency versions.
+Tests use temporary directories, synthetic installation data, a disposable LevelDB and an isolated registry fixture under HKCU\Software\DeClaude-test-&lt;GUID&gt;. Windows package removal is mocked. The tests never uninstall a real package. The PowerShell command-line launcher passes options to declaude.cjs. windows.ps1 provides Windows inventory, executable identification and package removal. The lockfile pins dependency versions.
 
 Related documentation includes [Claude Code setup and uninstall](https://code.claude.com/docs/en/setup) and [Microsoft's Windows package removal reference](https://learn.microsoft.com/powershell/module/appx/remove-appxpackage).
 

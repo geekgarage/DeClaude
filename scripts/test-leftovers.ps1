@@ -91,3 +91,61 @@ try{
     if($resolved -eq $script:fixtureRoot -and (Split-Path $resolved -Leaf) -like 'cowork-test-*'){Remove-Item -LiteralPath $resolved -Force -Recurse}
 }
 'Cowork repair safeguards passed'
+# Use an isolated HKCU fixture, never the real Classes key or a registered protocol.
+$fixtureId='Software\DeClaude-test-'+[guid]::NewGuid()
+$fixtureHive=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($fixtureId)
+$fixtureHome=Join-Path ([IO.Path]::GetTempPath()) ('declaude-test-'+[guid]::NewGuid())
+$fakeExe=Join-Path $fixtureHome '.local\bin\claude.exe'
+$fakeCommand='"'+$fakeExe+'" --handle-uri "%1"'
+$sub='Software\Classes\claude-cli'
+function Assert-HandlerPreserved {
+    $rejected=$false
+    try{Remove-StaleClaudeHandler $handler $fixtureHive $fixtureHome}catch{$rejected=$true}
+    if(!$rejected -or !$fixtureHive.OpenSubKey("$sub\shell\open\command")){throw 'Changed handler was removed'}
+}
+try{
+    if(Get-StaleClaudeHandler $fixtureHive $fixtureHome){throw 'Missing registration matched'}
+    $key=$fixtureHive.CreateSubKey($sub)
+    $key.SetValue('','URL:Claude Code URL Handler')
+    $key.SetValue('URL Protocol','')
+    $key.Close()
+    $commandKey=$fixtureHive.CreateSubKey("$sub\shell\open\command")
+    $commandKey.SetValue('',$fakeCommand)
+    $commandKey.Close()
+    $handler=Get-StaleClaudeHandler $fixtureHive $fixtureHome
+    if(!$handler -or $handler.target -cne $fakeCommand){throw 'Missing stale handler'}
+    $null=New-Item -ItemType Directory -Path (Split-Path $fakeExe)
+    Set-Content -LiteralPath $fakeExe -Value 'fixture'
+    if(Get-StaleClaudeHandler $fixtureHive $fixtureHome){throw 'Live handler matched'}
+    Assert-HandlerPreserved
+    Remove-Item -LiteralPath $fakeExe
+    $key=$fixtureHive.CreateSubKey("$sub\shell\open\command")
+    $key.SetValue('',$fakeCommand+' --extra')
+    $key.Close()
+    Assert-HandlerPreserved
+    $key=$fixtureHive.CreateSubKey("$sub\shell\open\command")
+    $key.SetValue('',$fakeCommand)
+    $key.SetValue('other','keep')
+    $key.Close()
+    Assert-HandlerPreserved
+    $key=$fixtureHive.CreateSubKey("$sub\shell\open\command")
+    $key.DeleteValue('other')
+    $key.Close()
+    $fixtureHive.CreateSubKey("$sub\extra").Close()
+    Assert-HandlerPreserved
+    $fixtureHive.DeleteSubKey("$sub\extra")
+    $fixtureHive.CreateSubKey('Software\Classes\claude').Close()
+    Remove-StaleClaudeHandler $handler $fixtureHive $fixtureHome
+    if((Get-StaleClaudeHandler $fixtureHive $fixtureHome) -or !$fixtureHive.OpenSubKey('Software\Classes\claude')){
+        throw 'Unexpected protocol removal result'
+    }
+}finally{
+    $fixtureHive.Close()
+    if($fixtureId -match '^Software\\DeClaude-test-[a-f0-9-]{36}$'){
+        [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($fixtureId)
+    }
+    foreach($d in @((Split-Path $fakeExe),(Join-Path $fixtureHome '.local'),$fixtureHome)){
+        if(Test-Path -LiteralPath $d){[IO.Directory]::Delete($d,$false)}
+    }
+}
+'Claude URL handler fixture passed'

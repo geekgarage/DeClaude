@@ -20,6 +20,8 @@ Full cleanup can inspect local service and firewall configuration and specific W
 
 The optional browser bridge scan checks Claude native messaging registrations and local bridge files. The separate browser helper uses the browser's browsingData permission to request origin-scoped storage removal. It does not read cookie values or browse history. Cookies include subdomains. Only enable the extra Anthropic option if you accept losing those sign-ins. Optional management permission allows extension management. The helper checks a single Claude extension ID and requests browser confirmation before uninstalling it. Remove the helper when you finish.
 
+Full cleanup checks the current user's claude-cli URL registration and whether its standard Claude Code executable still exists. It checks generated Claude temp directory names and metadata for empty folders. It skips the temporary scratchpad that can contain Git data.
+
 The separate Cowork repair checks all-user and provisioned package inventory and the Windows service configuration. Before deleting registrations, it saves local registry exports under LocalAppData in a DeClaude-preserved-Cowork folder. These exports may contain machine-specific paths and identifiers. Keep them private.
 
 ## Other services

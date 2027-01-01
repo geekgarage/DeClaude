@@ -416,3 +416,60 @@ test('Cowork repair isolates the service, reuses preview identity and reports pe
   const clean=await scan()
   assert.equal(clean.items.length+clean.warnings.length,0)
 })
+
+test('Full cleanup prunes only empty Claude temp trees, never scratchpads or Git metadata',async t=>{
+  const {local,put,scan,options}=fixture(t)
+  const temp=join(local,'Temp','claude')
+  const generated=['bash-edit-diff','bundled-skills','fswatch-probe-DBrMto','19c96372b6acf10b','C--Users-Example-AppData-Local-Temp-claude-sandbox-status-35NSDo']
+  for(const name of generated) fs.mkdirSync(join(temp,name),{recursive:true})
+  fs.mkdirSync(join(temp,generated[3],'0c27a276-3a84-41f3-a290-8bf755835a2e','tasks'),{recursive:true})
+  fs.mkdirSync(join(temp,'bundled-skills','2.1.345','abc','claude-api','go'),{recursive:true})
+  const keep=[put(join(temp,'s','scratchpad','repo','.git','objects','a')),
+    put(join(temp,'fswatch-probe-123456','notes.md')),
+    put(join(temp,'aaaaaaaaaaaaaaaa','project','.claude','settings.json')),
+    put(join(temp,'bbbbbbbbbbbbbbbb','repo.git','objects','file'))]
+  const empty=['unknown','s/empty','cccccccccccccccc/.git','dddddddddddddddd/project','eeeeeeeeeeeeeeee/refs','ffffffffffffffff','aaaaaaaaaaaaaaab/my-unrecognized-project','bundled-skills-old/1.0.0']
+  for(const name of empty) fs.mkdirSync(join(temp,name),{recursive:true})
+  options.protect=[join(temp,'ffffffffffffffff')]
+  assert.equal((await scan()).items.length,0)
+  options.full=true
+  const {items}=await scan()
+  assert.deepEqual(items.map(i=>i.p).sort(),generated.map(n=>join(temp,n)).sort())
+  assert.equal(await apply(items),0)
+  for(const f of keep) assert.equal(fs.readFileSync(f,'utf8'),'test')
+  for(const n of empty) assert.ok(fs.existsSync(join(temp,n)))
+  assert.equal((await scan()).items.length,0)
+})
+test('new files, project markers and junctions veto temp cleanup',async t=>{
+  const {root,local,put,scan,options}=fixture(t)
+  const temp=join(local,'Temp','claude'),probe=join(temp,'fswatch-probe-abc123')
+  const other=join(root,'external')
+  fs.mkdirSync(probe,{recursive:true})
+  fs.mkdirSync(other)
+  fs.symlinkSync(other,join(temp,'bash-edit-diff'),'junction')
+  options.full=true
+  const {items}=await scan()
+  assert.deepEqual(items.map(i=>i.p),[probe])
+  const file=put(join(probe,'notes.md'))
+  assert.equal(await apply(items),1)
+  assert.ok(fs.existsSync(file))
+  fs.unlinkSync(file)
+  const again=await scan()
+  assert.equal(again.items.length,1)
+  fs.mkdirSync(join(temp,'.git'))
+  assert.equal(await apply(again.items),1)
+  assert.equal((await scan()).items.length,0)
+  assert.ok(fs.existsSync(probe)&&fs.existsSync(other))
+})
+test('last empty temp tree also removes the empty Claude temp parent',async t=>{
+  const {local,options,scan}=fixture(t)
+  const temp=join(local,'Temp','claude')
+  options.full=true
+  fs.mkdirSync(join(temp,'bash-edit-diff'),{recursive:true})
+  assert.equal(await apply((await scan()).items),0)
+  assert.ok(!fs.existsSync(temp))
+  assert.ok(fs.existsSync(dirname(temp)))
+  fs.mkdirSync(temp)
+  assert.equal(await apply((await scan()).items),0)
+  assert.ok(!fs.existsSync(temp))
+})

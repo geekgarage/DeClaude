@@ -6,6 +6,10 @@ Use disposable test folders for removal tests. Keep live package removal mocked.
 
 Report the Windows version, Node.js version, installation method, expected behavior and actual behavior. Redact usernames and local paths. Never attach credentials, raw databases, transcripts or unfiltered logs.
 
+## Privacy checks
+
+Keep indicator rules in `privacy.cjs` independent of deletion eligibility. Document each family and the strength of its evidence in the README incident table. Test positive and negative matches, bounded reads, protected data and redaction with disposable fixtures. Never include captured personal cache data in tests. Run `npm.cmd test` on Node 22 and 24, then `.\Desktop.ps1 -SmokeTest` on Windows. Check the report before and after a simulated cleanup and test the optional browser permissions in a disposable browser profile. Confirm that declining access leaves the normal cleanup workflow available.
+
 ## Windows releases
 
 Push a version tag such as `v1.2.0` on a reviewed commit to publish a release. Pull requests, pushes to main and manual runs only build and test. Use the workflow's verified archive for any manual release. GitHub's automatic source archives do not include the portable runtime.

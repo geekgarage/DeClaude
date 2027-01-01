@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 POLICY = json.loads((ROOT / "scripts/licenses.json").read_text())
 PREFIX = "DeClaude/"
 FILES = ["LICENSE", "README.md", "CODE_SIGNING.md", "PRIVACY.md", "Desktop.ps1", "Desktop.xaml",
-         "DeClaude.ps1", "windows.ps1", "locks.ps1", "leftovers.ps1", "cowork.ps1", "browser/manifest.json", "browser/open.js", "browser/helper.js", "browser/helper.html", "declaude.cjs", "desktop.cjs", "package.json",
+         "DeClaude.ps1", "windows.ps1", "locks.ps1", "leftovers.ps1", "cowork.ps1", "browser/manifest.json", "browser/open.js", "browser/helper.js", "browser/helper.html", "declaude.cjs", "privacy.cjs", "desktop.cjs", "package.json",
          "package-lock.json", "test.cjs"]
 
 

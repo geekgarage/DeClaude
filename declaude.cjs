@@ -266,7 +266,7 @@ function inspectPackage(data){
 const caches=strings('Cache|Code Cache|GPUCache|GPUPersistentCache|DawnGraphiteCache|DawnWebGPUCache|GrShaderCache|ShaderCache|Crashpad|Service Worker/CacheStorage|Service Worker/ScriptCache|Network|logs|sentry')
 const prefs=strings('claude_desktop_config.json|config.json|Preferences|Local State|ant-device-registry.json|ant-did|buddy-tokens.json|ccd-ids.json|fcache|DIPS|DIPS-journal|Cookies|Cookies-journal|last-good-load.json|window-state.json|launch-image-pages.json|artifact-apps-installed-win32.json|slate-mooring.json|ssh-remote-server-state.json|remote-control-state.json|ready-for-second-start|mark_lastQuitCleanup|mark_launch_in_progress|declarative_performance_observer.db|declarative_performance_observer.db-journal')
 async function plan(env,inventory,options,identify) {
-  const dbPaths=[]
+  const dbPaths=[],profiles=[],dbChecks=[]
   const list=new Map(), warnings=new Set(), candidates=new Set(), desktop=new Set()
   const u=env.USERPROFILE, local=env.LOCALAPPDATA, roaming=env.APPDATA
   const warn=e=>warnings.add(String(e.message||e))
@@ -347,6 +347,7 @@ async function plan(env,inventory,options,identify) {
     if (!explicit && ![join(roaming,'Claude'),join(local,'Claude'),join(local,'Claude-3p'),join(local,'Claude-Data','claude_pzs8sxrjxfjjc')].some(x=>norm(x)===norm(d)) && !exists(join(d,'Local State')) && !exists(join(d,'claude-code-sessions'))) return
     if (desktop.has(norm(d))) return
     desktop.add(norm(d))
+    profiles.push(d)
     if(options.full){
       for(const n of names(d)){
         const f=join(d,n)
@@ -518,9 +519,11 @@ async function plan(env,inventory,options,identify) {
     try {
       if(inventory.running) throw Error('Close Claude and scan again')
       item.keys=await previewKeys(item.p)
+      dbChecks.push(true)
       if(!item.keys.length) list.delete(id)
     } catch(e) {
       list.delete(id)
+      dbChecks.push(false)
       warn('Could not inspect tracking keys in '+item.p+' - '+e.message)
     }
   }
@@ -535,7 +538,7 @@ async function plan(env,inventory,options,identify) {
         item.prune.push(dirname(item.p))
     }
   }
-  if(options.lockCheck) result.dbPaths=dbPaths
+  if(options.lockCheck) Object.assign(result,{dbPaths,profiles,dbChecks})
   return result
 }
 
@@ -544,7 +547,7 @@ function processLabel(proc) {
 }
 async function scanMachine(options,extraRoots=[],bridge=win,env=process.env) {
   if(options.repair){
-    if(options.full||options.browser||options.database||options.stopClaude||['desktop','config','scan','protect'].some(k=>options[k]?.length))
+    if(options.cursor||options.full||options.browser||options.database||options.stopClaude||['desktop','config','scan','protect'].some(k=>options[k]?.length))
       throw Error('Run Cowork repair separately from all other cleanup options.')
     const state=bridge('repairCheck')
     return {running:false,blockers:[],warnings:state.warning?[state.warning]:[],items:state.package?[{
@@ -628,7 +631,7 @@ function preservePackage(p, destination) {
   }
   console.log('Verified backup saved at '+destination)
 }
-async function apply(items,removePackage,bridge=win) {
+async function apply(items,removePackage,bridge=win,completed=[]) {
   let errors=0
   for(const item of items) {
     const {p,kind,dir}=item
@@ -663,6 +666,7 @@ async function apply(items,removePackage,bridge=win) {
         if(kind==='leveldb') {
           const count=await cleanDB(p,item.keys)
           console.log('Removed '+count+' tracking key'+(count===1?'':'s')+' and checked other records: '+p)
+          completed.push(item)
           continue
         }
         if(kind==='Empty scratch folders'||kind==='Empty Claude temp folders'){
@@ -680,46 +684,63 @@ async function apply(items,removePackage,bridge=win) {
         if(exists(p)) throw Error('Removal failed: '+p)
       }
       for(const d of item.prune||[]) if(exists(d)&&safe(d)&&!names(d).length) fs.rmdirSync(d)
+      completed.push(item)
       console.log('Removed '+p)
     } catch(e) {errors++;console.error('Skipped '+p+' | '+e.message)}
   }
   return errors
 }
-// Look only in app-owned artifacts. Never search project files or print contents.
+function privacyReport(result,options={},env=process.env) {
+  const cursorRoot=options.cursor?join(env.USERPROFILE,'.cursor','extensions'):null
+  let protectedCursor=false
+  if(cursorRoot){
+    try{
+      protectedCursor=(options.protect||[]).some(r=>inside(cursorRoot,r)||inside(r,cursorRoot)) ||
+        !safe(cursorRoot)||projectAncestor(cursorRoot,env.USERPROFILE)
+    }catch{protectedCursor=true}
+  }
+  return require('./privacy.cjs').inspect(result,{safe,projectMarker,trackingFamily,protectedName,source,cursorRoot,protectedCursor})
+}
 function indicators(items) {
-  const tests=[['Umber Finch',/umber[ ._-]?finch/i],['Sift',/s-122\.js|_sift_session_id|__ssid|sift(?:science)?\.com/i],['Glistening Summit',/glistening[ ._-]?summit/i]]
-  const found=new Set()
-  const block=Buffer.alloc(512*1024)
-  function check(text) {
-    for(const [name,re] of tests) if(!found.has(name)&&re.test(text)) found.add(name)
-  }
-  function inspect(f) {
-    check(basename(f))
-    if(found.size===tests.length || !safe(f)) return
-    const fd=fs.openSync(f,'r')
-    try {
-      let n,tail=''
-      while(found.size<tests.length && (n=fs.readSync(fd,block))>0) {
-        const text=tail+block.toString('latin1',0,n)
-        check(text)
-        tail=text.slice(-64)
+  return privacyReport({items}).hits.filter(h=>['Sift','Umber Finch','Glistening Summit'].includes(h))
+}
+// A fresh read-only plan never reuses a user's consent to apply the first plan.
+async function verifyCleanup(options,completed,previous=[],scan=scanMachine,errors=0){
+  const summary=['Completed actions: '+completed.length,'Cleanup errors: '+errors]
+  try{
+    const next=await scan({...options,apply:false,yes:false,stopClaude:false})
+    const report=privacyReport(next,options)
+    for(const label of previous){
+      summary.push(label+' | '+(report.hits.includes(label)?'Still observed':'No longer observed (not proof of erasure)'))
+    }
+    let absent=0,remaining=0,unknown=0
+    for(const item of completed){
+      if(item.windows||item.kind==='MSIX'||item.kind==='leveldb'){
+        if(next.items.some(i=>i.kind===item.kind&&i.p===item.p)) remaining++
+        else unknown++
+        continue
       }
-    } finally {fs.closeSync(fd)}
-  }
-  for(const {p,kind,keys} of items) {
-    try {
-      if(kind==='indicator'||kind==='Desktop bundle') inspect(p)
-      if(kind==='desktop install') inspect(join(p,'resources','app.asar'))
-      if(kind==='leveldb') for(const k of keys) found.add(trackingFamily(k))
-      if((kind==='cache'||kind==='App data') && /^(Network|Cache|Code Cache)$/i.test(basename(p))) walk(p,inspect)
-    } catch(e) {console.warn('Indicator scan incomplete: '+e.message)}
-  }
-  return [...found]
+      try{
+        if(fs.lstatSync(item.p,{throwIfNoEntry:false})) remaining++
+        else absent++
+      }catch{unknown++}
+    }
+    return [...summary,'Removed paths verified absent: '+absent,'Still present or offered again: '+remaining,
+      'Other actions without path verification: '+unknown,'Actions offered on rescan: '+next.items.length,...report.lines]
+  }catch{return [...summary,'Verification incomplete. Run a fresh scan.']}
+}
+function checkDestination(file){
+  if(!file||!safe(dirname(resolve(file)))||fs.existsSync(file)||!/^[^:]+\.txt$/i.test(basename(file)))
+    throw Error('Choose a new local .txt report path.')
+}
+function saveReport(file,lines){
+  checkDestination(file)
+  fs.writeFileSync(file,lines.join('\n')+'\n',{flag:'wx',mode:0o600})
 }
 async function main() {
   if(process.platform!=='win32') throw Error('This edition supports Windows only.')
   const {values:o}=parseArgs({options:{
-    repair:{type:'boolean'},browser:{type:'boolean'},full:{type:'boolean'},database:{type:'boolean'},stopClaude:{type:'boolean'},
+    cursor:{type:'boolean'},report:{type:'string'},repair:{type:'boolean'},browser:{type:'boolean'},full:{type:'boolean'},database:{type:'boolean'},stopClaude:{type:'boolean'},
     protect:{type:'string',multiple:true,default:[]},scan:{type:'string',multiple:true,default:[]},desktop:{type:'string',multiple:true,default:[]},
     config:{type:'string',multiple:true,default:[]},apply:{type:'boolean'},yes:{type:'boolean'}
   }})
@@ -727,6 +748,13 @@ async function main() {
   for(const d of [...o.scan,...o.desktop,...o.config,...o.protect]) {
     if(!safe(d)||!fs.statSync(d).isDirectory()||dirname(d)===d) throw Error('Use an absolute local folder, not a drive root or link: '+d)
   }
+  if(o.report && o.repair) throw Error('Privacy reports are unavailable during service repair.')
+  const publish=lines=>{
+    console.log(lines.join('\n'))
+    if(o.report) saveReport(o.report,lines)
+  }
+  if(o.report!==undefined) checkDestination(o.report)
+  let previous=[]
   let result=await scanMachine(o)
   if(result.blockers.length){
     console.log('Verified Claude processes:',result.blockers.map(processLabel).join('\n'))
@@ -748,8 +776,10 @@ async function main() {
   if(o.repair){
     if(!result.items.length&&!result.warnings.length) console.log('CoworkVMService is absent.')
   }else{
-    const hits=indicators(result.items)
-    console.log('Plain-text indicators in targeted data: '+(hits.join(', ')||'none observed'))
+    const report=privacyReport(result,o)
+    previous=report.hits
+    if(o.apply&&result.items.length) console.log(report.lines.join('\n'))
+    else publish(report.lines)
     console.log('Matches do not establish execution. Compressed or encrypted data can hide markers.')
   }
   for(const warning of result.warnings) console.warn('Review: '+warning)
@@ -765,9 +795,11 @@ async function main() {
     finally {rl.close()}
   }
   if(!o.repair&&win('inventory').running) throw Error('Claude is running.')
-  const errors=await apply(result.items,p=>win('remove',p))
+  const completed=[]
+  const errors=await apply(result.items,p=>win('remove',p),win,completed)
   console.log('Completed with '+errors+' errors. Review any skipped paths above.')
   if(errors) process.exitCode=1
+  if(!o.repair) publish(await verifyCleanup(o,completed,previous,scanMachine,errors))
 }
-module.exports={scanMachine,unlockAndRescan,processLabel,keyAction,indicators,plan,apply,trackerKey,cleanDB,preservePackage,guard,win}
+module.exports={saveReport,privacyReport,verifyCleanup,scanMachine,unlockAndRescan,processLabel,keyAction,indicators,plan,apply,trackerKey,cleanDB,preservePackage,guard,win}
 if(require.main===module) main().catch(e=>{console.error(e.message);process.exitCode=1})

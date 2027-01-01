@@ -473,3 +473,190 @@ test('last empty temp tree also removes the empty Claude temp parent',async t=>{
   assert.equal(await apply((await scan()).items),0)
   assert.ok(!fs.existsSync(temp))
 })
+
+const {privacyReport,verifyCleanup}=require('./declaude.cjs')
+test('privacy scan covers additional stores without adding deletion actions or disclosing data',async t=>{
+  const {desktop,put,scan,options}=fixture(t)
+  options.lockCheck=true
+  put(join(desktop,'ant-did'),'PRIVATE-ID')
+  put(join(desktop,'buddy-tokens.json'),'PRIVATE-TOKEN')
+  const data=put(join(desktop,'IndexedDB','private-project.ldb'),Buffer.from('glisteningSummit PRIVATE','utf16le'))
+  put(join(desktop,'Service Worker','ScriptCache','chunk'),'s-456.js')
+  put(join(desktop,'Service Worker','CacheStorage','data'),require('node:zlib').gzipSync('umberfinch'))
+  for(const name of ['WebStorage','Session Storage','Shared Dictionary']) put(join(desktop,name,'data'),'__ssid')
+  const result=await scan()
+  const before=JSON.stringify(result.items)
+  result.warnings.push('PRIVATE warning')
+  const {hits,lines}=privacyReport(result)
+  assert.deepEqual(hits.sort(),['Device ID file','Glistening Summit','Possible Sift script','Sift','Token file','Umber Finch'])
+  const text=lines.join('\n')
+  assert.match(text,/IndexedDB \| Found: Glistening Summit/)
+  assert.match(text,/CacheStorage \| Found: Umber Finch/)
+  assert.match(text,/ScriptCache \| Found: Possible Sift script/)
+  for(const name of ['WebStorage','Session Storage','Shared Dictionary']) assert.ok(text.includes(name+' | Found: Sift'))
+  assert.doesNotMatch(text,/private|\.ldb|declaude-test-/i)
+  assert.equal(JSON.stringify(result.items),before)
+  assert.equal(result.items.some(i=>data.startsWith(i.p)),false)
+  assert.ok(fs.existsSync(data))
+})
+test('privacy scan skips protected paths, project markers, links and shared files',async t=>{
+  const {root,desktop,put,scan,options}=fixture(t)
+  options.lockCheck=true
+  put(join(desktop,'ant-did'))
+  const outside=put(join(root,'outside','x'),'umber-finch')
+  fs.symlinkSync(dirname(outside),join(desktop,'IndexedDB'),'junction')
+  put(join(desktop,'Session Storage','.git','config'),'sift.com')
+  put(join(desktop,'Session Storage','data'),'sift.com')
+  put(join(desktop,'WebStorage','a.md'),'glisteningSummit')
+  fs.linkSync(outside,join(desktop,'WebStorage','linked'))
+  const report=privacyReport(await scan())
+  assert.deepEqual(report.hits,['Device ID file'])
+  assert.match(report.lines.join(' '),/incomplete/)
+  options.protect=[desktop]
+  assert.deepEqual(privacyReport(await scan()).hits,[])
+})
+test('compressed scan fails closed and leaves unrecognized keys and files alone',async t=>{
+  const {desktop,put,scan,options}=fixture(t)
+  options.lockCheck=true
+  put(join(desktop,'ant-device-registry.json'))
+  put(join(desktop,'IndexedDB','big'),require('node:zlib').gzipSync('x'.repeat(3*1024*1024)+'sift.com'))
+  put(join(desktop,'Session Storage','bad'),Buffer.from([31,139,1]))
+  put(join(desktop,'Cache','data'),'sifter shift s-abc.js analytics-456.js umber-finchers unrelated')
+  const unknown=put(join(desktop,'s-999.js'),'sift.com')
+  const result=await scan()
+  assert.ok(!result.items.some(i=>i.p===unknown))
+  assert.equal(trackerKey(Buffer.from('_https://claude.ai\0\x01s-999.js')),false)
+  const report=privacyReport(result)
+  assert.deepEqual(report.hits,['Device registry'])
+  assert.equal(report.lines.filter(l=>l.includes('incomplete')).length,2)
+})
+test('Cursor checks are opt-in, manifest-based, protected and never offer deletion',async t=>{
+  const {home,env,put,scan,options}=fixture(t)
+  const root=join(home,'.cursor','extensions')
+  for(const version of ['2.1.312','2.1.313','2.1.3130']){
+    put(join(root,'anthropic.claude-code-'+version+'-win32-x64','package.json'),
+      JSON.stringify({publisher:'Anthropic',name:'claude-code',version}))
+  }
+  put(join(root,'anthropic.claude-code-2.1.100','package.json'),'bad json')
+  const result=await scan()
+  assert.deepEqual(result.items,[])
+  assert.deepEqual(privacyReport(result,options,env).hits,[])
+  options.cursor=true
+  assert.deepEqual(privacyReport(result,options,env).hits.sort(),['Cursor advisory 2.1.312','Cursor advisory 2.1.313'])
+  options.protect=[root]
+  assert.deepEqual(privacyReport(result,options,env).hits,[])
+  assert.deepEqual((await scan()).items,[])
+})
+test('verification never reapplies, distinguishes completed paths and avoids raw paths',async t=>{
+  const {desktop,put,scan,options}=fixture(t)
+  put(join(desktop,'ant-did'))
+  put(join(desktop,'Cache','data'),'sift.com')
+  const initial=await scan(),done=[]
+  const previous=privacyReport(initial).hits
+  const selected=initial.items.filter(i=>i.kind==='cache')
+  assert.equal(await apply(selected,null,null,done),0)
+  const lines=await verifyCleanup({...options,apply:true,yes:true,stopClaude:true},done,previous,o=>{
+    assert.ok(!o.apply&&!o.yes&&!o.stopClaude)
+    return scan()
+  })
+  assert.match(lines.join(' '),/Sift \| No longer observed/)
+  assert.match(lines.join(' '),/Device ID file \| Still observed/)
+  assert.ok(lines.includes('Removed paths verified absent: 1'))
+  assert.ok(!lines.join(' ').includes(desktop))
+  assert.match((await verifyCleanup({},done,[],()=>{throw Error('private')})).join(' '),/Verification incomplete/)
+})
+test('browser cookie lookup uses narrow permissions, redacts values and revokes access',async()=>{
+  const controls={},calls=[]
+  let allow=false,fail=false
+  const context={document:{getElementById:name=>controls[name]??={}},chrome:{
+    permissions:{request:q=>{calls.push(q);return allow},remove:q=>{calls.push(q);return true}},
+    cookies:{getAll:({url,name})=>{
+      assert.equal(url,'https://claude.ai')
+      if(fail) throw Error('private')
+      return name==='__ssid'?[{value:'private'}]:[]
+    }}
+  }}
+  require('node:vm').runInNewContext(fs.readFileSync(join(__dirname,'browser','helper.js'),'utf8'),context)
+  await controls.inspect.onclick()
+  assert.equal(calls.length,1)
+  assert.match(controls.presence.textContent,/declined/)
+  allow=true
+  await controls.inspect.onclick()
+  assert.deepEqual([...calls[1].origins],['https://claude.ai/*'])
+  assert.equal(calls[1],calls[2])
+  assert.match(controls.presence.textContent,/__ssid/)
+  assert.doesNotMatch(controls.presence.textContent,/private/)
+  fail=true
+  await controls.inspect.onclick()
+  assert.equal(calls[3],calls[4])
+  assert.match(controls.presence.textContent,/incomplete/)
+})
+test('anonymous CLI export refuses overwrites and links',t=>{
+  const {root,put}=fixture(t)
+  const {saveReport}=require('./declaude.cjs')
+  const target=join(root,'new report.txt')
+  const report=privacyReport({items:[],warnings:[root]})
+  saveReport(target,report.lines)
+  assert.equal(fs.readFileSync(target,'utf8'),report.lines.join('\n')+'\n')
+  assert.throws(()=>saveReport(target,['overwrite']))
+  assert.ok(!fs.readFileSync(target,'utf8').includes(root))
+  assert.throws(()=>saveReport(join(root,'bad.ps1'),report.lines))
+  const dir=dirname(put(join(root,'other','keep')))
+  fs.symlinkSync(dir,join(root,'redirect'),'junction')
+  assert.throws(()=>saveReport(join(root,'redirect','test.txt'),report.lines))
+  assert.deepEqual(fs.readdirSync(dir),['keep'])
+})
+test('actual inventory flow using a fake Windows bridge verifies partial selections and skips repair',async t=>{
+  const {scanMachine}=require('./declaude.cjs')
+  const {desktop,put,options,env,inventory}=fixture(t)
+  const keep=put(join(desktop,'ant-did'),'secret')
+  put(join(desktop,'Cache','data'),'__ssid')
+  const bridge=mode=>{
+    if(mode==='inventory') return {...inventory,roots:[],processes:[],running:false}
+    if(mode==='locks'||mode==='identify') return []
+    throw Error('Unexpected '+mode)
+  }
+  const scan=o=>scanMachine(o,[],bridge,env)
+  const plan=await scan(options)
+  const hits=privacyReport(plan).hits
+  const completed=[]
+  const selection=plan.items.filter(i=>i.kind==='cache')
+  assert.equal(await apply(selection,null,bridge,completed),0)
+  const after=await verifyCleanup(options,completed,hits,scan)
+  assert.ok(after.includes('Actions offered on rescan: 1'))
+  assert.ok(after.includes('Removed paths verified absent: 1'))
+  assert.ok(fs.existsSync(keep))
+  await assert.rejects(scan({...options,cursor:true,repair:true}),/separately/)
+})
+test('desktop worker reports only approved removals and refreshes the privacy report',t=>{
+  const {desktop,put,env}=fixture(t)
+  const id=put(join(desktop,'ant-did'),'PRIVATE-ID')
+  const cache=put(join(desktop,'Cache','data'),'__ssid')
+  // Replace only the OS bridge in a child process. No real inventory or uninstall.
+  const worker=String.raw`
+    const core=require('./declaude.cjs')
+    const bridge=mode=>{
+      if(mode==='inventory') return {packages:[],registered:[],roots:[],processes:[],running:false}
+      if(mode==='locks'||mode==='identify') return []
+      throw Error('Unexpected '+mode)
+    }
+    const original=core.scanMachine
+    const api={...core,win:bridge,scanMachine:o=>original(o,[],bridge,JSON.parse(process.env.FIXTURE))}
+    require.cache[require.resolve('./declaude.cjs')].exports=api
+    require('node:module').runMain()
+  `
+  const input=[{action:'scan',folders:[]},{confirm:'REMOVE',ids:[0]}]
+    .map(x=>Buffer.from(JSON.stringify(x)).toString('base64')+'\n').join('')
+  const result=require('node:child_process').spawnSync(process.execPath,['-e',worker,join(__dirname,'desktop.cjs')],{
+    cwd:__dirname,encoding:'utf8',env:{...process.env,FIXTURE:JSON.stringify(env)},input,timeout:30000
+  })
+  assert.equal(result.status,0,result.stderr)
+  const [before,after]=result.stdout.trim().split('\n').map(l=>JSON.parse(l))
+  assert.equal(before.state,'ready')
+  assert.equal(before.items[0].category,'Cache & logs')
+  assert.ok(before.hits.includes('Sift'))
+  assert.equal(after.state,'done')
+  assert.ok(after.privacy.includes('Removed paths verified absent: 1'))
+  assert.ok(!JSON.stringify(after.privacy).includes(desktop))
+  assert.ok(fs.existsSync(id)&&!fs.existsSync(cache))
+})

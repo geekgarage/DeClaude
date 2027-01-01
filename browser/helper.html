@@ -13,6 +13,9 @@ output{display:block;margin-top:12px;font-weight:600}output:empty{display:none}i
 <section><h2>Claude site data</h2>
 <p>Clear cookies, local storage, IndexedDB, cache and service workers for claude.ai. Cookies include subdomains. This can sign you out and erase unsent drafts.</p>
 <label><input id="extra" type="checkbox" autocomplete="off"> Include anthropic.com and www.anthropic.com. This also clears cookies across anthropic.com, including Console sign-ins.</label>
+<p>Optional check: request cookie access for the selected sites to look for __ssid and _sift_session_id. The browser returns matching cookies including values. Only presence is reported. No browsing history is requested.</p>
+<button id="inspect">Check cookie names</button><output id="presence" role="status"></output>
+<p>Checking does not clear anything. A name match alone cannot show whether data was transmitted.</p>
 <button id="clear">Review site cleanup</button><output id="result" role="status"></output></section>
 <section><h2>Claude extension</h2>
 <p>Allow extension management to check the Claude extension ID. Removal requires a separate click and browser confirmation.</p>

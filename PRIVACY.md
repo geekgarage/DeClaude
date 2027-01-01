@@ -14,11 +14,17 @@ To avoid modifying the original LevelDB during a scan, DeClaude copies the datab
 
 The portable launcher reads the packaged files to verify their integrity. DeClaude may delete selected credentials and settings. Before removing a Windows package with remaining local data, it saves a verified copy under the user's LocalAppData folder in a DeClaude-preserved directory. This copy may contain sensitive files. It stays there until you remove it. Secure the copy and check that important work is safe before deleting it.
 
+## Privacy report and optional checks
+
+The indicator scan reads bounded portions of recognized Desktop stores, including IndexedDB and session data that can contain sensitive content, and may decompress small gzip files in memory. It does not copy these stores into the report. The optional Cursor check reads local Claude Code extension manifests to compare versions. A scan after cleanup repeats the selected checks without performing more removals.
+
+The optional anonymous text report contains fixed categories, versions from the advisory, counts and statuses. It omits paths, account details, raw warnings, keys, values and matched text. The presence of particular software or markers may still be sensitive. Choose a private destination and review the report before sharing. Console output, screenshots and normal cleanup logs are separate.
+
 ## Machine and browser options
 
 Full cleanup can inspect local service and firewall configuration and specific Windows registrations. Machine-wide removal checks for installed Claude packages across accounts. Standard scans do not require administrator access.
 
-The optional browser bridge scan checks Claude native messaging registrations and local bridge files. The separate browser helper uses the browser's browsingData permission to request origin-scoped storage removal. It does not read cookie values or browse history. Cookies include subdomains. Only enable the extra Anthropic option if you accept losing those sign-ins. Optional management permission allows extension management. The helper checks a single Claude extension ID and requests browser confirmation before uninstalling it. Remove the helper when you finish.
+The optional browser bridge scan checks Claude native messaging registrations and local bridge files. The separate browser helper uses the browser's browsingData permission to request origin-scoped storage removal. Checking cookie names is a separate, optional action. It requests cookies and host access for https://claude.ai and, if selected, https://anthropic.com and https://www.anthropic.com. The browser API returns matching cookie objects, including values. The helper uses only the result count, never displays, saves or transmits values, and requests permission removal after each check. It does not request browsing history. If interrupted, check permissions or remove the helper. Cookies include subdomains. Only enable the extra Anthropic option if you accept losing those sign-ins. Optional management permission allows extension management. The helper checks a single Claude extension ID and requests browser confirmation before uninstalling it. Remove the helper when you finish.
 
 Full cleanup checks the current user's claude-cli URL registration and whether its standard Claude Code executable still exists. It checks generated Claude temp directory names and metadata for empty folders. It skips the temporary scratchpad that can contain Git data.
 

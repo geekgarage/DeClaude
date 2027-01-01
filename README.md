@@ -16,7 +16,29 @@ DeClaude is a Windows utility for removing Claude Desktop and Claude Code from t
 - **Sift** - cached scripts such as `s-122.js`, Claude Desktop cookies including `__ssid`, and matching local storage keys.
 - **Glistening Summit** - recognized files and local storage keys such as `cai_glistening_summit.next`.
 
-Scanning alone changes nothing. A match does not prove that spyware ran or sent data. Cleanup covers supported local Claude locations and cannot guarantee removal of every copy. Browser profiles and cloud data remain untouched.
+Preview does not apply removal actions. A match does not prove that spyware ran or sent data. Cleanup covers supported local Claude locations and cannot guarantee removal of every copy. The Desktop scan leaves browser profiles and cloud data untouched.
+
+## Privacy report (v1.5.0)
+
+Choose **Scan this PC**, then **Privacy report**. The report groups local evidence by storage area across recognized profiles. Review the separate removal list to see exact paths. Report matches never add cleanup actions. **Save anonymous text report** creates a new file containing categories, statuses and counts only. The ordinary cleanup log and console can contain personal paths.
+
+- **Found** means a matching string, key or recognized filename exists. A device registry, device ID file, Desktop ID file or token file is reported by filename only. A token file alone says nothing about tracking.
+- **No match observed** applies only to the inspected material. **Incomplete** includes unreadable, changed, protected or over-limit data. Unlisted locations were not inspected. A clean report cannot establish that no information was shared.
+- After confirmed cleanup, the app automatically runs another read-only scan, except for Cowork repair (restart first). It compares observed labels, counts completed actions and rechecks removed paths. A missing marker can also mean a profile is no longer recognizable. Windows operations and individual Local Storage key changes are counted separately from verified absent paths. Remaining actions may include items you intentionally kept.
+- Detection checks readable bytes in Desktop caches, network and cookie files, Service Worker CacheStorage and ScriptCache, IndexedDB, Session Storage, WebStorage, Shared Dictionary and selected installation components. The scan does not open IndexedDB for writing or reconstruct records. Inactive records and unrelated content can match. Full database removal skips the individual Local Storage key check.
+- The additional raw scan is bounded to 256 MiB, 12,000 entries and 12 nested levels. It checks plain and zero-separated text and attempts up to eight standalone gzip streams of at most 512 KiB each with a 2 MiB output limit per stream. Embedded, encrypted or differently compressed data may be missed. These limits do not control the separate removal plan.
+- **Check Cursor extension versions** is optional. It checks local Claude Code manifests in `%USERPROFILE%\.cursor\extensions` against the versions below. It cannot verify origin, past installations or compromise. No extension is run or removed. If a version matches, review Cursor's response guidance before cleanup.
+
+### Privacy incidents and indicator sources
+
+| Incident / scope | Evidence and limits |
+| --- | --- |
+| Sift, web and Desktop, June 2024 to December 2026 | [Anthropic disclosure](https://support.claude.com/en/articles/19350237-chat-titles-and-location-data-erroneously-shared-with-our-fraud-prevention-provider) covers titles, some URLs and limited mobile location data. Claude Code in Desktop and on the web had shorter exposure periods. Terminal Claude Code was excluded from the described title sharing. Local markers include `__ssid`, `_sift_session_id`, Sift domains and candidate numeric scripts such as `s-122.js`. Other numeric script names appear as **Possible Sift script**, a weak hint only. |
+| Umber Finch, Claude Desktop | [Anthropic's test notice](https://support.claude.com/en/articles/19289096-removing-a-fraud-prevention-test-from-claude) describes a disabled device check. Finding the component does not establish that the check ran. |
+| Glistening Summit, web and Desktop | [Community observations](https://www.reddit.com/r/ClaudeAI/comments/1ywd1n6/so_umber_finch_is_gone_but_what_is_glistening/) describe strings such as `cai_glistening_summit.next`. Treat as an indicator only. |
+| Cursor marketplace, Claude Code 2.1.312 and 2.1.313 | [Cursor's security notice](https://cursor.com/blog/claude-code-extension-security-notice) describes unauthorized packages. The version check is limited to Cursor. An update or uninstall alone does not establish remediation. |
+
+Local deletion cannot recall data already sent to a provider. The report uses local rules from `privacy.cjs` and does not contact the linked sites.
 
 ## Windows app
 
@@ -27,7 +49,9 @@ Download **DeClaude-Windows-x64.zip** from [Releases](https://github.com/geekgar
 1. Choose **Scan this PC**. Use **Add folder** for additional installation locations or moved profiles.
 2. Review paths, warnings and indicator matches. Eligible actions start checked. Clear any you want to keep. A Windows app uninstall can affect its whole package, including unchecked package data. Remaining package files are backed up before removal.
 3. Close running Claude apps and scan again if prompted. Back up important work. Choose **Review removal** and confirm only if you accept permanent deletion.
-4. Read the report and scan again. Closing a preview cancels it. A cleanup already in progress cannot be canceled.
+4. Check the cleanup log and open Privacy report for the automatic rescan. Closing a preview cancels it. A cleanup already in progress cannot be canceled.
+
+The screenshots show the earlier layout. v1.5.0 adds a Cursor checkbox and a report button above the results.
 
 ![DeClaude Windows interface](docs/desktop.png)
 
@@ -82,9 +106,10 @@ Browsers are separate from Desktop's **Remove Local Storage** option. Both steps
 
 1. Close Claude tabs and save drafts. Open `chrome://extensions` or `edge://extensions`. If your organization disables developer extensions, respect that policy.
 2. Enable Developer mode, choose **Load unpacked** and select the extracted **browser** subfolder. Click **DeClaude browser cleanup** in the Extensions menu.
-3. **Review site cleanup** clears cookies, local storage, IndexedDB, cache and service workers for `https://claude.ai`. Cookies cover the whole domain. The separate Anthropic checkbox adds the apex and www origins and can sign you out of other Anthropic services. This leaves general browsing history, passwords and other websites alone.
-4. To remove the Claude extension, choose **Check for Claude**. Allow optional extension management access, then confirm **Uninstall Claude** in the browser. The helper targets only the Chrome Web Store Claude extension with ID `fcoeoabgfenejglbffodgkkbkcdhcgfn`. Other editions may need manual removal.
-5. Choose **Remove DeClaude helper** afterward. Restore the previous Developer mode setting. Repeat for other profiles as needed.
+3. Optionally select **Check cookie names**. Approve temporary cookie and site permissions to check for `__ssid` and `_sift_session_id` at the selected HTTPS URLs. This checks only matching cookies visible to this profile. It does not clear anything.
+4. **Review site cleanup** clears cookies, local storage, IndexedDB, cache and service workers for `https://claude.ai`. Cookies cover the whole domain. The separate Anthropic checkbox adds the apex and www origins and can sign you out of other Anthropic services. This leaves general browsing history, passwords and other websites alone.
+5. To remove the Claude extension, choose **Check for Claude**. Allow optional extension management access, then confirm **Uninstall Claude** in the browser. The helper targets only the Chrome Web Store Claude extension with ID `fcoeoabgfenejglbffodgkkbkcdhcgfn`. Other editions may need manual removal.
+6. Choose **Remove DeClaude helper** afterward. Restore the previous Developer mode setting. Repeat for other profiles as needed.
 
 See the [Chromium site cleanup API](https://developer.chrome.com/docs/extensions/reference/api/browsingData) and [extension management API](https://developer.chrome.com/docs/extensions/reference/api/management) for permission details.
 
@@ -130,7 +155,15 @@ Close Claude Desktop, Code terminals and editor sessions using Claude. Back up i
 .\DeClaude.ps1 -Apply
 ```
 
-Run the preview again to check leftovers. DeClaude lists a tracking-key action only if the database contains matching live keys. A remaining Local Storage folder is expected. If a database cannot be checked, the scan displays a warning. Warnings require review. A failed operation returns an error and does not roll back earlier actions. Adding `-Yes` to `-Apply` skips the confirmation prompt.
+For a read-only scan with the optional Cursor check and anonymous export, choose a new local text filename.
+
+```powershell
+.\DeClaude.ps1 -CheckCursor -PrivacyReport .\DeClaude-privacy.txt
+```
+
+With `-Apply`, the exported file contains the verification report after cleanup. If there are no eligible actions, it contains the preview. Service repair is separate. Redirecting standard output is not an anonymous export.
+
+Review the automatic rescan for leftovers. DeClaude lists a tracking-key action only if the database contains matching live keys. A remaining Local Storage folder is expected. If a database cannot be checked, the scan displays a warning. Warnings require review. A failed operation returns an error and does not roll back earlier actions. Adding `-Yes` to `-Apply` skips the confirmation prompt.
 
 To preview the additional cleanup options from PowerShell, run the following command.
 

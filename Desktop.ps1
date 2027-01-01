@@ -14,7 +14,7 @@ try {
     if (!(Test-Path -LiteralPath "$PSScriptRoot\node_modules\classic-level")) { throw 'Dependencies are missing. Use the portable ZIP or follow the README setup instructions.' }
     $window=[Windows.Markup.XamlReader]::Parse([IO.File]::ReadAllText("$PSScriptRoot\Desktop.xaml"))
     $ui=@{}
-    foreach ($name in 'Full','Database','Browser','Helper','Repair','Scan','AddFolder','RemoveFolder','Folders','FolderType','Heading','Status','Intro','Review','Progress','Toggle','Report','Count','Results','Warnings','Indicators','Clean','Note') {
+    foreach ($name in 'CursorCheck','Full','Database','Browser','Helper','Repair','Scan','AddFolder','RemoveFolder','Folders','FolderType','Heading','Status','Intro','Review','Progress','Toggle','Report','Count','Results','Warnings','Indicators','Clean','Note','Privacy') {
         $ui[$name]=$window.FindName($name)
         if (!$ui[$name]) { throw "Missing control $name" }
     }
@@ -31,10 +31,11 @@ function Stop-Preview {
 }
 function Set-Phase($value) {
     $script:phase=$value
+    $ui.Privacy.IsEnabled=$false
     $busy=$value -in 'scanning','applying','unlocking'
-    foreach($key in 'Full','Database','Browser','Helper','Repair','Scan','AddFolder','RemoveFolder','FolderType','Folders','Toggle','Results') { $ui[$key].IsEnabled=!$busy }
+    foreach($key in 'CursorCheck','Full','Database','Browser','Helper','Repair','Scan','AddFolder','RemoveFolder','FolderType','Folders','Toggle','Results') { $ui[$key].IsEnabled=!$busy }
     if($ui.Repair.IsChecked){
-        foreach($key in 'Full','Database','Browser','Helper','AddFolder','RemoveFolder','FolderType','Folders'){ $ui[$key].IsEnabled=$false }
+        foreach($key in 'CursorCheck','Full','Database','Browser','Helper','AddFolder','RemoveFolder','FolderType','Folders'){ $ui[$key].IsEnabled=$false }
     }
     $ui.Progress.IsIndeterminate=$busy
     $ui.Progress.Visibility=if($busy){'Visible'}else{'Hidden'}
@@ -68,12 +69,62 @@ function Update-Selection {
     $ui.Toggle.Content=if($n){'Clear selection'}else{'Select all'}
     $ui.Clean.IsEnabled=($script:phase -eq 'ready' -and (($n -gt 0 -and !$script:response.running) -or $script:response.blockers.Count -gt 0))
 }
+function Set-PrivacyReport($lines) {
+    $script:privacyText=$lines -join [Environment]::NewLine
+    $ui.Privacy.IsEnabled=[bool]$script:privacyText
+}
+$ui.Privacy.Add_Click({
+    $dialog=New-Object Windows.Window
+    $dialog.Owner=$window
+    $dialog.Title='Local privacy report'
+    $dialog.Width=610
+    $dialog.Height=480
+    $dialog.WindowStartupLocation='CenterOwner'
+    $panel=New-Object Windows.Controls.DockPanel
+    $panel.Margin=18
+    $save=New-Object Windows.Controls.Button
+    $save.Content='Save anonymous text report'
+    $save.Padding='12,7'
+    [Windows.Controls.DockPanel]::SetDock($save,'Bottom')
+    [void]$panel.Children.Add($save)
+    $text=New-Object Windows.Controls.TextBox
+    $text.IsReadOnly=$true
+    $text.TextWrapping='Wrap'
+    $text.VerticalScrollBarVisibility='Auto'
+    $text.Text=$script:privacyText
+    [void]$panel.Children.Add($text)
+    $dialog.Content=$panel
+    $save.Add_Click({
+        $picker=New-Object Microsoft.Win32.SaveFileDialog
+        $picker.Filter='Text report (*.txt)|*.txt'
+        $picker.FileName='DeClaude-privacy.txt'
+        $picker.OverwritePrompt=$false
+        if($picker.ShowDialog() -eq $true){
+            try{
+                if($picker.FileName.StartsWith('\\') -or [IO.Path]::GetExtension($picker.FileName) -ine '.txt' -or $picker.FileName.Substring(2).Contains(':')){throw 'Choose a local text file.'}
+                $parent=[IO.Directory]::GetParent($picker.FileName)
+                while($parent){
+                    if($parent.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Choose a local folder.'}
+                    $parent=$parent.Parent
+                }
+                $stream=[IO.File]::Open($picker.FileName,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
+                try{
+                    $bytes=[Text.Encoding]::UTF8.GetBytes($script:privacyText)
+                    $stream.Write($bytes,0,$bytes.Length)
+                }finally{$stream.Dispose()}
+                $save.Content='Saved'
+            }catch{Show-Problem 'Could not save. Choose a new filename in a writable folder.'}
+        }
+    })
+    [void]$dialog.ShowDialog()
+})
 function Show-Preview($data) {
     $ui.Results.Items.Clear()
     $ui.Warnings.Visibility='Collapsed'
     $ui.Clean.Content='Review removal'
     $script:response=$data
     Set-Phase 'ready'
+    Set-PrivacyReport $data.privacy
     $ui.Scan.Content='Scan again'
     $ui.Intro.Visibility='Collapsed'
     $ui.Review.Visibility='Visible'
@@ -102,7 +153,7 @@ function Show-Preview($data) {
         $ui.Heading.Text='Claude is running'
         $ui.Status.Text='Review the process list and rescan before selecting files.'
     }
-    $ui.Indicators.Text=if($data.hits.Count){'Text matches: '+($data.hits -join ', ')+'. A match does not prove execution.'}else{'No readable tracking markers found in the inspected data.'}
+    $ui.Indicators.Text=if($data.hits.Count){'Indicators: '+($data.hits -join ', ')+'. A match does not prove execution.'}else{'No readable tracking markers found in the inspected data.'}
     if($ui.Repair.IsChecked){
         $ui.Indicators.Text='Only CoworkVMService is in scope. No project or browser cleanup.'
         if($data.items.Count){
@@ -187,7 +238,7 @@ function Start-Preview {
         Send-Request @{action='scan';folders=@();repair=$true}
         return
     }
-    Send-Request @{action='scan';folders=@($ui.Folders.Items);browser=[bool]$ui.Browser.IsChecked;full=[bool]$ui.Full.IsChecked;database=[bool]$ui.Database.IsChecked}
+    Send-Request @{action='scan';folders=@($ui.Folders.Items);cursor=[bool]$ui.CursorCheck.IsChecked;browser=[bool]$ui.Browser.IsChecked;full=[bool]$ui.Full.IsChecked;database=[bool]$ui.Database.IsChecked}
 }
 function Read-Response {
     if(!$script:pending.IsCompleted){return}
@@ -198,6 +249,11 @@ function Read-Response {
     if($data.state -eq 'ready'){ Show-Preview $data }
     elseif($data.state -eq 'done'){
         Show-Report 'Cleanup report' "Finished with $($data.errors) errors. Review the details below." $data.log
+        Set-PrivacyReport $data.privacy
+        if($ui.Privacy.IsEnabled){
+            $ui.Indicators.Text='See Privacy report for verification results.'
+            $ui.Note.Text='Review the rescan before taking further action.'
+        }
     }else{throw 'Unexpected response from scan engine.'}
 }
 $timer.Add_Tick({try{Read-Response}catch{Show-Report 'Unable to finish' 'Review the message below.' $_.Exception.Message}})
@@ -209,10 +265,12 @@ $ui.Toggle.Add_Click({
 })
 $ui.Repair.Add_Click({
     if($ui.Repair.IsChecked){
+        $ui.CursorCheck.IsChecked=$false
         $ui.Full.IsChecked=$ui.Database.IsChecked=$ui.Browser.IsChecked=$false
     }
     Reset-View
 })
+$ui.CursorCheck.Add_Click({Reset-View})
 $ui.Full.Add_Click({Reset-View})
 $ui.Browser.Add_Click({Reset-View})
 $ui.Helper.Add_Click({
@@ -301,12 +359,13 @@ $window.Add_Closing({param($sender,$eventArgs)
 })
 if($SmokeTest){
     try{
-        if($ui.Repair.IsChecked -or $ui.Browser.IsChecked -or $ui.Database.IsChecked -or $ui.Full.IsChecked){throw 'Cleanup options must default to off'}
+        if($ui.CursorCheck.IsChecked -or $ui.Repair.IsChecked -or $ui.Browser.IsChecked -or $ui.Database.IsChecked -or $ui.Full.IsChecked){throw 'Cleanup options must default to off'}
         [void]$ui.Folders.Items.Add([pscustomobject]@{type='scan';p=$PSScriptRoot;label='Test'})
         Start-Preview
         $timer.Stop()
         if(!$script:pending.Wait(60000)){throw 'Preview timed out'}
         Read-Response
+        if(!$ui.Privacy.IsEnabled -or $script:privacyText -notmatch 'Local privacy report'){throw 'Missing privacy report'}
         if($script:phase -ne 'ready'){throw 'Preview failed'}
         Show-Preview ([pscustomobject]@{items=@();hits=@();warnings=@();running=$false})
         if($ui.Heading.Text -ne 'Nothing to remove' -or $ui.Clean.IsEnabled){throw 'Empty preview offered cleanup'}
@@ -319,7 +378,7 @@ if($SmokeTest){
         if($ui.Clean.IsEnabled){throw 'Empty selection enabled cleanup'}
         $ui.Repair.IsChecked=$true
         Reset-View
-        if($ui.Full.IsEnabled -or $ui.Database.IsEnabled -or $ui.Browser.IsEnabled){throw 'Repair must be isolated'}
+        if($ui.CursorCheck.IsEnabled -or $ui.Full.IsEnabled -or $ui.Database.IsEnabled -or $ui.Browser.IsEnabled){throw 'Repair must be isolated'}
         Show-Report 'Cleanup report' 'Test' @('Registration removed. Restart Windows.')
         if($ui.Heading.Text -ne 'Restart required'){throw 'Missing restart instruction'}
         $ui.Repair.IsChecked=$false

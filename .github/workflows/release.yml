@@ -153,7 +153,11 @@ jobs:
 
           DeClaude removes selected local Claude Desktop and Claude Code components, including recognized traces of Umber Finch, Sift and Glistening Summit. Full cleanup can remove global history, skills and plugins. The separate Local Storage option verifies a backup before removing the database. Review every selected path before confirming permanent removal. To uninstall DeClaude, close it and delete its folder.
 
-          **Full cleanup** can now remove the stale claude-cli URL handler after Claude Code is gone and prune empty Claude temp folders. It preserves customized handlers, temporary scratchpads, projects and Git files.
+          **Privacy report** groups local indicators by storage area, flags incomplete checks and supports anonymous text export. After cleanup, a read-only rescan checks what remains. Service repair still requires a restart. Local matches cannot establish transmission, and cleanup cannot recall data already sent.
+
+          **Optional checks** include a read-only Cursor extension version check and a separate browser helper check for cookie names. The helper requests temporary site and cookie permissions. Neither check authorizes removal.
+
+          **Full cleanup** can remove the stale claude-cli URL handler after Claude Code is gone and prune empty Claude temp folders. It preserves customized handlers, temporary scratchpads, projects and Git files.
 
           Full cleanup checks for a disabled Cowork service and matching outbound rules. Machine-wide removal requires administrator access. Git repositories are protected. Browser cleanup is optional. See the [Chrome and Edge instructions]($base/README.md#optional-browser-cleanup) before using the included helper.
 

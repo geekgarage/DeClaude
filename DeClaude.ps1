@@ -4,6 +4,8 @@ param(
     [string[]]$DesktopData = @(),
     [string[]]$CodeConfig = @(),
     [string[]]$ProtectProject = @(),
+    [switch]$CheckCursor,
+    [string]$PrivacyReport,
     [switch]$Full,
     [switch]$RepairCoworkService,
     [switch]$Browser,
@@ -21,6 +23,8 @@ foreach ($path in $CodeConfig) { $arguments += @('--config', (Resolve-Path -Lite
 foreach ($path in $ProtectProject) { $arguments += @('--protect', (Resolve-Path -LiteralPath $path).ProviderPath) }
 if ($RepairCoworkService) { $arguments += '--repair' }
 if ($Browser) { $arguments += '--browser' }
+if ($CheckCursor) { $arguments += '--cursor' }
+if ($PrivacyReport) { $arguments += @('--report', $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($PrivacyReport)) }
 if ($Full) { $arguments += '--full' }
 if ($RemoveLocalStorage) { $arguments += '--database' }
 if ($StopClaude) { $arguments += '--stopClaude' }

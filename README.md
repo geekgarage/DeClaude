@@ -54,6 +54,8 @@ Start with a normal preview. For machine-wide leftovers, remove Claude first, th
 
 ### Repair Cowork service
 
+**Tested and confirmed after reboot in v1.4.1.** On the Windows PC we tested, DeClaude removed the orphaned `CoworkVMService` registration and its Application event source. After a reboot, `sc.exe query CoworkVMService` returned error 1060 (service not installed). DeClaude also confirmed the service was absent, and both registry entries were gone.
+
 Only use this after Claude Desktop has been uninstalled. If Windows still lists **CoworkVMService**, try a normal restart first. A packaged service can be owned by Windows AppX deployment, so standard service deletion can return access denied even for an administrator.
 
 1. Run DeClaude as administrator, select **Repair Cowork service** and click **Check service**. This mode excludes every other cleanup action.

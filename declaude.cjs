@@ -145,7 +145,77 @@ function scratchFolders(p){
   })
   return folders
 }
-// Only generated children of LocalAppData\Temp\claude. Never enter "s".
+const sdkStateName=/^cache-break-state-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.json$/i
+// The whole scratch tree must qualify. Never run recursive deletion on it.
+const scratchKind='Claude temp scratchpad'
+const gitMarker=/^(?:\.git.*|.*\.git|git-shadow|git-worktrees|objects|refs|HEAD|gitdir|commondir|packed-refs|hooks|worktrees|[a-f0-9]{2}|[a-f0-9]{38,64}|pack-.*\.(?:pack|idx))$/i
+function scratchState(file){
+  const st=fs.lstatSync(file,{bigint:true})
+  const invalid=()=>{throw Error('Unrecognized or shared SDK state preserved: '+file)}
+  if(!sdkStateName.test(basename(file))||!safe(file)||!st.isFile()||st.nlink!==1n||st.size>65536n) invalid()
+  const fd=fs.openSync(file,'r')
+  try{
+    const opened=fs.fstatSync(fd,{bigint:true})
+    if(opened.ino!==st.ino||opened.dev!==st.dev||opened.nlink!==1n||!safe(file)) invalid()
+    const bytes=Buffer.alloc(Number(st.size))
+    if(fs.readSync(fd,bytes,0,bytes.length,0)!==bytes.length) invalid()
+    let data
+    try{data=JSON.parse(bytes.toString('utf8'))}catch{invalid()}
+    if(!data||Object.keys(data).length!==1||!data.sdk||typeof data.sdk!=='object'||Array.isArray(data.sdk)) invalid()
+    return require('node:crypto').createHash('sha256').update(bytes).digest('hex')
+  }finally{fs.closeSync(fd)}
+}
+function scratchPlan(p){
+  const parent=dirname(p)
+  if(basename(p)!=='s'||basename(parent)!=='claude'||basename(dirname(parent))!=='Temp'||
+     !safe(p)||!fs.lstatSync(p).isDirectory()) throw Error('Unexpected scratchpad path or link: '+p)
+  if(projectMarker(parent)||names(parent).some(n=>gitMarker.test(n)))
+    throw Error('Git or project marker in temp parent: '+parent)
+  const entries=[]
+  function visit(f,depth){
+    if(depth>32||entries.length>=4096) throw Error('Scratchpad exceeds inspection limit: '+p)
+    if(!safe(f)) throw Error('Linked scratchpad entry preserved: '+f)
+    const st=fs.lstatSync(f,{bigint:true})
+    const entry={path:f,id:[st.dev,st.ino,st.mtimeNs,st.ctimeNs].join(':')}
+    entries.push(entry)
+    if(st.isDirectory()){
+      if(projectMarker(f)) throw Error('Project or Git marker preserved in: '+f)
+      const children=fs.readdirSync(f).sort()
+      for(const name of children){
+        const child=join(f,name)
+        if(gitMarker.test(name)) throw Error('Possible Git data preserved: '+child)
+        if(protectedName.test(name)||source.test(name)||/^\.(?:vscode|idea)$/i.test(name))
+          throw Error('Project or user data preserved: '+child)
+        visit(child,depth+1)
+      }
+    }else{
+      if(!st.isFile()||!sdkStateName.test(basename(f))) throw Error('Unknown scratchpad file preserved: '+f)
+      entry.hash=scratchState(f)
+    }
+  }
+  visit(p,0)
+  return entries
+}
+function scratchDetail(snapshot){
+  const files=snapshot.filter(entry=>entry.hash)
+  return files.length?'Remove scratch folders and '+files.length+' verified SDK state file(s)':'Remove empty scratch folders'
+}
+function removeScratch(p,preview,current){
+  if(!Array.isArray(current)||JSON.stringify(preview)!==JSON.stringify(current))
+    throw Error('Scratchpad changed since preview: '+p)
+  for(const entry of current.reverse()){
+    const f=entry.path
+    if(!inside(f,p)||!safe(f)) throw Error('Scratchpad path changed: '+f)
+    const st=fs.lstatSync(f,{bigint:true})
+    if(!entry.id.startsWith([st.dev,st.ino,''].join(':'))) throw Error('Scratchpad entry replaced: '+f)
+    if(entry.hash){
+      if(projectAncestor(f,require('node:os').homedir())||scratchState(f)!==entry.hash)
+        throw Error('Scratchpad SDK state changed: '+f)
+      fs.unlinkSync(f)
+    }else fs.rmdirSync(f)
+  }
+}
+// Other generated children of LocalAppData\Temp\claude.
 const tempName=/^(?:bash-edit-diff|bundled-skills|fswatch-probe-[a-z0-9]{6}|[a-f0-9]{16}|[a-z]--[^\\/:]+-claude-sandbox-status-[a-z0-9]{6})$/i
 function emptyTempFolders(p){
   const folders=[]
@@ -168,6 +238,7 @@ function emptyTempFolders(p){
 }
 function guard(p, kind) {
   if (!safe(p) || dirname(p)===p || inside(__dirname,p)) throw Error('Unsafe path: '+p)
+  if(kind===scratchKind) return scratchPlan(p)
   if (!fs.statSync(p).isDirectory()) {
     if (fs.statSync(p).nlink>1 && kind!=='binary') throw Error('Shared file: '+p)
     return
@@ -405,7 +476,7 @@ async function plan(env,inventory,options,identify) {
   }
   const standard=join(u,'.claude')
   if(options.full){
-    // Never descend into the temporary scratchpad. It may contain Git object stores.
+    // Inspect only the current account’s local Claude temp directory.
     const temp=join(local,'Temp','claude')
     const leftover=(p,kind,signature)=>attempt(()=>{
       if(!exists(p)||!safe(p)||projectAncestor(p,u)||protectedTarget(p)) return
@@ -427,9 +498,14 @@ async function plan(env,inventory,options,identify) {
       if(!children.length) add(temp,'Empty app folder',true)
       for(const name of children){
         if(tempName.test(name)){add(join(temp,name),'Empty Claude temp folders',true);continue}
-        if(/^cache-break-state-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.json$/i.test(name))
+        if(sdkStateName.test(name))
           leftover(join(temp,name),'Temporary state',/^\s*\{\s*"sdk"\s*:/)
-        else if(name==='s') warn('Temporary workspaces kept to protect Git data: '+join(temp,name))
+        else if(name==='s'){
+          const scratch=join(temp,name)
+          if(protectedTarget(scratch)) warn('Protected scratchpad path: '+scratch)
+          else if(!exists(scratch)) warn('Unavailable scratchpad or broken link: '+scratch)
+          else add(scratch,scratchKind,true)
+        }
       }
     })
     for(const d of [join(local,'Claude'),join(roaming,'Claude'),join(local,'Claude-3p'),join(local,'Claude-Data','claude_pzs8sxrjxfjjc')])
@@ -534,7 +610,7 @@ async function plan(env,inventory,options,identify) {
     for(const item of result.items) {
       item.prune=parents.filter(d=>inside(item.p,d)&&!protectedTarget(d))
       if(item.kind==='Local Storage') item.prune.unshift(dirname(item.p))
-      if(['Temporary state','Empty Claude temp folders'].includes(item.kind)&&!protectedTarget(dirname(item.p)))
+      if([scratchKind,'Temporary state','Empty Claude temp folders'].includes(item.kind)&&!protectedTarget(dirname(item.p)))
         item.prune.push(dirname(item.p))
     }
   }
@@ -650,7 +726,7 @@ async function apply(items,removePackage,bridge=win,completed=[]) {
         preservePackage(item.data,item.dest)
         removePackage(p)
       } else {
-        if(['Temporary state','Desktop notice','Cowork log','Empty Claude temp folders','Empty app folder'].includes(kind)&&projectAncestor(p,require('node:os').homedir()))
+        if([scratchKind,'Temporary state','Desktop notice','Cowork log','Empty Claude temp folders','Empty app folder'].includes(kind)&&projectAncestor(p,require('node:os').homedir()))
           throw Error('Project marker appeared after preview')
         const snapshot=guard(p,kind)
         const s=fs.statSync(p)
@@ -669,7 +745,8 @@ async function apply(items,removePackage,bridge=win,completed=[]) {
           completed.push(item)
           continue
         }
-        if(kind==='Empty scratch folders'||kind==='Empty Claude temp folders'){
+        if(kind===scratchKind) removeScratch(p,item.snapshot,snapshot)
+        else if(kind==='Empty scratch folders'||kind==='Empty Claude temp folders'){
           if(!Array.isArray(snapshot)||JSON.stringify(snapshot)!==JSON.stringify(item.snapshot))
             throw Error('Workspace changed since preview')
           // Nonrecursive removal leaves any newly created content intact.
@@ -768,8 +845,9 @@ async function main() {
     }
   }
   console.log('\nDeClaude | '+(o.apply?'REVIEW BEFORE REMOVAL':'READ-ONLY PREVIEW'))
-  for(const {p,kind,dest,keys} of result.items) {
+  for(const {p,kind,dest,keys,snapshot} of result.items) {
     console.log('  '+(kind==='leveldb'?keyAction(keys):kind)+'  '+p)
+    if(kind===scratchKind) console.log('  '+scratchDetail(snapshot))
     if(dest) console.log('  Verified backup required before removal: '+dest)
   }
   if(o.repair) console.log('Only orphaned Cowork service registrations are checked. Repair backs up the keys. Restart Windows manually after repair.')
@@ -801,5 +879,5 @@ async function main() {
   if(errors) process.exitCode=1
   if(!o.repair) publish(await verifyCleanup(o,completed,previous,scanMachine,errors))
 }
-module.exports={saveReport,privacyReport,verifyCleanup,scanMachine,unlockAndRescan,processLabel,keyAction,indicators,plan,apply,trackerKey,cleanDB,preservePackage,guard,win}
+module.exports={scratchKind,scratchDetail,saveReport,privacyReport,verifyCleanup,scanMachine,unlockAndRescan,processLabel,keyAction,indicators,plan,apply,trackerKey,cleanDB,preservePackage,guard,win}
 if(require.main===module) main().catch(e=>{console.error(e.message);process.exitCode=1})

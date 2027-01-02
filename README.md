@@ -72,14 +72,22 @@ DeClaude looks for direct references to installed Claude tools in known local pr
 
 ### Windows leftovers
 
-Full cleanup also offers recognized Cowork logs, Claude Desktop's data-folder notice, temporary SDK state and two current-user notification and background registrations. Temporary scratchpads, Git object stores, Copilot marketplaces, other apps' icon caches and Windows-managed package records stay in place.
+Full cleanup also offers recognized Cowork logs, Claude Desktop's data-folder notice, temporary SDK state and two current-user notification and background registrations. Git object stores, Copilot marketplaces, other apps' icon caches and Windows-managed package records stay in place.
 
 Start with a normal preview. For machine-wide leftovers, remove Claude first, then run DeClaude as administrator under the same Windows account and rescan with **Full cleanup**. Review the exact disabled Cowork service and outbound firewall rules. Use the separate repair below if Windows manages the service as part of an MSIX package. Each target is rechecked before removal. A registered Claude package on any account blocks service and firewall changes. DeClaude does not request elevation automatically or change security policy.
 
 Two more items are available in **Full cleanup** starting with v1.4.2.
 
 - **Stale Claude Code URL handler** removes the current user's `HKCU\Software\Classes\claude-cli` registration only when the label, keys and command match Claude Code and `%USERPROFILE%\.local\bin\claude.exe` is missing. Live, customized and ambiguous registrations stay in place. If Claude Code was still installed during the scan, rescan after uninstalling it.
-- **Empty Claude temp folders** checks `%LOCALAPPDATA%\Temp\claude` for generated session, bundled skill, filesystem probe, sandbox status and diff folders. It skips trees containing files, links or Git markers, respects protected paths, and never enters `claude\s`. Each directory is removed only if empty. A new file or project marker cancels cleanup of that tree.
+- **Empty Claude temp folders** checks `%LOCALAPPDATA%\Temp\claude` for generated session, bundled skill, filesystem probe, sandbox status and diff folders. It skips trees containing files, links or Git markers, and respects protected paths. Each directory is removed only if empty. A new file or project marker cancels cleanup of that tree.
+
+### Temporary scratchpad (v1.5.1)
+
+**Full cleanup** checks `%LOCALAPPDATA%\Temp\claude\s` separately. The preview offers one action for an empty tree or a tree containing only recognized SDK state. A file must be named `cache-break-state-<UUID>.json`, be at most 64 KiB, and contain a single top-level `sdk` object. The preview shows the file count. Uncheck the action to keep the entire scratchpad.
+
+If a Git marker, possible Git object, project marker, protected path, link, unexpected file or unreadable entry is found, DeClaude keeps the tree. Check the warning for the reason. Inspection stops beyond 32 levels or 4,096 entries. Identification is conservative and cannot prove ownership. Use **Protect project folder** for any work you store here. Close Claude before cleanup.
+
+DeClaude compares the tree to the preview and rechecks file hashes before deletion. It removes directories individually only when empty. Changes can interrupt cleanup. Review the report and rescan instead of manually deleting the remaining tree. Protected data may remain after uninstall.
 
 ### Repair Cowork service
 
@@ -87,7 +95,7 @@ Two more items are available in **Full cleanup** starting with v1.4.2.
 
 Only use this after Claude Desktop has been uninstalled. If Windows still lists **CoworkVMService**, try a normal restart first. A packaged service can be owned by Windows AppX deployment, so standard service deletion can return access denied even for an administrator.
 
-1. Run DeClaude as administrator, select **Repair Cowork service** and click **Check service**. This mode excludes every other cleanup action.
+1. Run DeClaude as administrator, select **Repair Cowork service** and click **Check service**. This mode excludes every other cleanup action. After the scan, choose **Back to normal scan** or uncheck **Repair Cowork service** to restore the normal controls. This discards the preview without applying it. In v1.5.0, use the checkbox.
 2. Review the package and registration count. This is a targeted registry repair outside the standard Windows uninstaller. DeClaude verifies the stopped, disabled service, exact Claude package identity, missing package files, absence of dependent services and absence of installed or provisioned Claude packages. It refuses to modify an unrecognized service.
 3. If you confirm, DeClaude exports the service key and its matching Application event source, when present, to separate .reg files under **%LOCALAPPDATA%\DeClaude-preserved-Cowork-&lt;GUID&gt;**. It compares a second export before removing the registrations. Keep the backup path from the report. Exports contain registry data, not a complete system restore point. An interrupted repair can leave partial changes.
 4. **Restart Windows**, then repeat the check. Windows can still list a cached service before restart. A successful post-restart check finds neither registration nor service. DeClaude never restarts Windows automatically. It does not erase historical event logs or change service permissions.

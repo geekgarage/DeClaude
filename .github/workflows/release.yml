@@ -157,7 +157,7 @@ jobs:
 
           **Optional checks** include a read-only Cursor extension version check and a separate browser helper check for cookie names. The helper requests temporary site and cookie permissions. Neither check authorizes removal.
 
-          **Full cleanup** can remove the stale claude-cli URL handler after Claude Code is gone and prune empty Claude temp folders. It preserves customized handlers, temporary scratchpads, projects and Git files.
+          **New in v1.5.1** - Choose **Back to normal scan** to leave Cowork repair and discard its preview. Full cleanup can now remove empty Claude temp scratchpads and narrowly recognized SDK state. Git markers, project markers, links and unknown files block scratchpad removal. Review warnings before continuing.
 
           Full cleanup checks for a disabled Cowork service and matching outbound rules. Machine-wide removal requires administrator access. Git repositories are protected. Browser cleanup is optional. See the [Chrome and Edge instructions]($base/README.md#optional-browser-cleanup) before using the included helper.
 

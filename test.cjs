@@ -417,7 +417,7 @@ test('Cowork repair isolates the service, reuses preview identity and reports pe
   assert.equal(clean.items.length+clean.warnings.length,0)
 })
 
-test('Full cleanup prunes only empty Claude temp trees, never scratchpads or Git metadata',async t=>{
+test('Full cleanup prunes only empty Claude temp trees, preserving scratchpads with Git metadata',async t=>{
   const {local,put,scan,options}=fixture(t)
   const temp=join(local,'Temp','claude')
   const generated=['bash-edit-diff','bundled-skills','fswatch-probe-DBrMto','19c96372b6acf10b','C--Users-Example-AppData-Local-Temp-claude-sandbox-status-35NSDo']
@@ -659,4 +659,87 @@ test('desktop worker reports only approved removals and refreshes the privacy re
   assert.ok(after.privacy.includes('Removed paths verified absent: 1'))
   assert.ok(!JSON.stringify(after.privacy).includes(desktop))
   assert.ok(fs.existsSync(id)&&!fs.existsSync(cache))
+})
+
+const sdkFile='cache-break-state-00112233-0000-0000-0000-000000000000.json'
+test('scratchpad cleanup requires Full, supports empty trees and removes only reviewed SDK state',async t=>{
+  const {local,put,scan,options}=fixture(t)
+  const temp=join(local,'Temp','claude'),s=join(temp,'s')
+  for(const mode of ['empty','nested','sdk']){
+    fs.mkdirSync(mode==='empty'?s:join(s,'scratchpad','empty'),{recursive:true})
+    if(mode==='sdk') put(join(s,'scratchpad',sdkFile),'{"sdk":{}}')
+    options.full=false
+    assert.deepEqual((await scan()).items,[])
+    options.full=true
+    const {items}=await scan()
+    assert.deepEqual(items.map(i=>i.p),[s])
+    assert.equal(items[0].snapshot.filter(e=>e.hash).length,Number(mode==='sdk'))
+    assert.ok(fs.existsSync(s))
+    assert.equal(await apply(items),0)
+    assert.ok(!fs.existsSync(temp))
+  }
+})
+test('scratchpad preserves Git, projects, unknown content, links and explicit exclusions',async t=>{
+  const {root,local,put,scan,options}=fixture(t)
+  const s=join(local,'Temp','claude','s')
+  const known=put(join(s,sdkFile),'{"sdk":{}}')
+  options.full=true
+  for(const name of ['.git','foo.git','objects','refs','HEAD','git-shadow','gitdir','pack-test.pack','a1','a'.repeat(38),
+    '.claude','package.json','README.md','main.py','unknown.bin','cache-break-state-test.json','notes.txt']){
+    const f=put(join(s,'workspace',name))
+    const result=await scan()
+    assert.deepEqual(result.items,[],name)
+    assert.ok(result.warnings.length,name)
+    assert.ok(fs.existsSync(known))
+    fs.unlinkSync(f)
+  }
+  options.protect=[join(s,'workspace')]
+  assert.deepEqual((await scan()).items,[])
+  options.protect=[]
+  const file=put(join(root,'outside','data'),'{"sdk":{}}')
+  const link=join(s,'workspace',sdkFile)
+  fs.linkSync(file,link)
+  assert.deepEqual((await scan()).items,[])
+  fs.unlinkSync(link)
+  fs.symlinkSync(dirname(file),join(s,'junction'),'junction')
+  assert.deepEqual((await scan()).items,[])
+  assert.ok(fs.existsSync(file))
+})
+test('scratchpad rejects invalid SDK files and rechecks the entire tree before removal',async t=>{
+  const {local,put,scan,options}=fixture(t)
+  const s=join(local,'Temp','claude','s'),file=join(s,'job',sdkFile)
+  options.full=true
+  for(const data of ['bad','{"sdk":null}','{"sdk":[]}','{"sdk":{},"private":true}',' '.repeat(65537)+'{"sdk":{}}']){
+    put(file,data)
+    assert.deepEqual((await scan()).items,[])
+  }
+  put(file,'{"sdk":{"v":1}}')
+  const first=await scan()
+  assert.equal(first.items.length,1)
+  put(file,'{"sdk":{"v":2}}')
+  assert.equal(await apply(first.items),1)
+  for(const n of ['.git','new.md','other.txt']){
+    const {items}=await scan()
+    const f=put(join(s,n))
+    assert.equal(await apply(items),1)
+    assert.ok(fs.existsSync(f)&&fs.existsSync(file))
+    fs.unlinkSync(f)
+  }
+  const last=await scan()
+  fs.mkdirSync(join(s,'job','new-empty'))
+  assert.equal(await apply(last.items),1)
+  assert.ok(fs.existsSync(file))
+})
+test('a replaced scratchpad root cannot redirect cleanup',async t=>{
+  const {local,root,put,scan,options}=fixture(t)
+  const s=join(local,'Temp','claude','s')
+  const outside=put(join(root,'outside',sdkFile),'{"sdk":{}}')
+  fs.mkdirSync(s,{recursive:true})
+  options.full=true
+  const {items}=await scan()
+  fs.rmdirSync(s)
+  fs.symlinkSync(dirname(outside),s,'junction')
+  assert.equal(await apply(items),1)
+  assert.deepEqual((await scan()).items,[])
+  assert.ok(fs.existsSync(outside))
 })

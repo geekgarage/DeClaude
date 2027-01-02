@@ -14,7 +14,7 @@ try {
     if (!(Test-Path -LiteralPath "$PSScriptRoot\node_modules\classic-level")) { throw 'Dependencies are missing. Use the portable ZIP or follow the README setup instructions.' }
     $window=[Windows.Markup.XamlReader]::Parse([IO.File]::ReadAllText("$PSScriptRoot\Desktop.xaml"))
     $ui=@{}
-    foreach ($name in 'CursorCheck','Full','Database','Browser','Helper','Repair','Scan','AddFolder','RemoveFolder','Folders','FolderType','Heading','Status','Intro','Review','Progress','Toggle','Report','Count','Results','Warnings','Indicators','Clean','Note','Privacy') {
+    foreach ($name in 'CursorCheck','Full','Database','Browser','Helper','Repair','Scan','AddFolder','RemoveFolder','Folders','FolderType','Heading','Status','Intro','Review','Progress','Toggle','Report','Count','Results','Warnings','Indicators','Clean','Note','Privacy','ExitRepair','RepairHint') {
         $ui[$name]=$window.FindName($name)
         if (!$ui[$name]) { throw "Missing control $name" }
     }
@@ -33,6 +33,9 @@ function Set-Phase($value) {
     $script:phase=$value
     $ui.Privacy.IsEnabled=$false
     $busy=$value -in 'scanning','applying','unlocking'
+    $ui.ExitRepair.IsEnabled=$ui.Repair.IsChecked -and !$busy
+    $ui.ExitRepair.Visibility=$ui.RepairHint.Visibility=if($ui.Repair.IsChecked){'Visible'}else{'Collapsed'}
+    $ui.Privacy.Visibility=$ui.CursorCheck.Visibility=if($ui.Repair.IsChecked){'Collapsed'}else{'Visible'}
     foreach($key in 'CursorCheck','Full','Database','Browser','Helper','Repair','Scan','AddFolder','RemoveFolder','FolderType','Folders','Toggle','Results') { $ui[$key].IsEnabled=!$busy }
     if($ui.Repair.IsChecked){
         foreach($key in 'CursorCheck','Full','Database','Browser','Helper','AddFolder','RemoveFolder','FolderType','Folders'){ $ui[$key].IsEnabled=$false }
@@ -263,6 +266,11 @@ $ui.Toggle.Add_Click({
     foreach($box in $script:boxes){$box.IsChecked=$value}
     Update-Selection
 })
+$ui.ExitRepair.Add_Click({
+    if(!$ui.ExitRepair.IsEnabled){return}
+    $ui.Repair.IsChecked=$false
+    Reset-View
+})
 $ui.Repair.Add_Click({
     if($ui.Repair.IsChecked){
         $ui.CursorCheck.IsChecked=$false
@@ -381,8 +389,29 @@ if($SmokeTest){
         if($ui.CursorCheck.IsEnabled -or $ui.Full.IsEnabled -or $ui.Database.IsEnabled -or $ui.Browser.IsEnabled){throw 'Repair must be isolated'}
         Show-Report 'Cleanup report' 'Test' @('Registration removed. Restart Windows.')
         if($ui.Heading.Text -ne 'Restart required'){throw 'Missing restart instruction'}
-        $ui.Repair.IsChecked=$false
-        Reset-View
+        foreach($scenario in 'finished','empty','warning','eligible','error'){
+            $ui.Repair.IsChecked=$true
+            if($scenario -ne 'finished'){
+                Reset-View
+                Set-Phase 'scanning'
+                if($ui.ExitRepair.IsEnabled){throw 'Exit available during scan'}
+                if($scenario -eq 'error'){
+                    Show-Report 'Scan unavailable' 'Test' 'Simulated error'
+                }else{
+                    $sample=@{items=@();hits=@();warnings=@();running=$false;blockers=@()}
+                    if($scenario -eq 'warning'){$sample.warnings=@('Administrator required')}
+                    if($scenario -eq 'eligible'){$sample.items=@([pscustomobject]@{category='Repair';detail='Example';p='Example';id=0})}
+                    Show-Preview ([pscustomobject]$sample)
+                    if($ui.Clean.IsEnabled -ne ($scenario -eq 'eligible')){throw 'Wrong repair selection state'}
+                }
+            }
+            if(!$ui.ExitRepair.IsEnabled -or $ui.ExitRepair.Visibility -ne 'Visible' -or $ui.Full.IsEnabled){throw 'Missing repair exit or mixed modes'}
+            $ui.ExitRepair.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)))
+            if($ui.Repair.IsChecked -or $script:phase -ne 'idle' -or $ui.Clean.IsEnabled -or $script:response -or $script:boxes.Count){throw 'Stale repair preview'}
+            foreach($key in 'Full','Database','Browser','CursorCheck','AddFolder','Folders','Helper','Scan'){
+                if(!$ui[$key].IsEnabled){throw "Control still disabled: $key"}
+            }
+        }
         Write-Output 'GUI preview and selection passed'
     }finally{Stop-Preview}
 }else{[void]$window.ShowDialog()}

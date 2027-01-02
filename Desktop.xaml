@@ -67,7 +67,9 @@
    </DockPanel>
    <StackPanel Grid.Row="1" Margin="0,9,0,6">
     <DockPanel>
+     <Button Name="ExitRepair" Content="Back to normal scan" DockPanel.Dock="Right" Visibility="Collapsed" Padding="12,6" FontSize="13"/>
      <Button Name="Privacy" Content="Privacy report" DockPanel.Dock="Right" Padding="12,6" FontSize="13" IsEnabled="False"/>
+     <TextBlock Name="RepairHint" Text="Service repair only. Other options are paused." FontSize="13" VerticalAlignment="Center" Visibility="Collapsed"/>
      <CheckBox Name="CursorCheck" Content="Check Cursor extension versions (read only)" VerticalAlignment="Center" FontSize="13"/>
     </DockPanel>
     <ProgressBar Name="Progress" Height="3" Margin="0,6,0,0" Visibility="Hidden" Foreground="#067868"/>

@@ -1,5 +1,5 @@
 'use strict'
-const {keyAction,scanMachine,unlockAndRescan,processLabel,apply,win,privacyReport,verifyCleanup}=require('./declaude.cjs')
+const {scratchKind,scratchDetail,keyAction,scanMachine,unlockAndRescan,processLabel,apply,win,privacyReport,verifyCleanup}=require('./declaude.cjs')
 const fs=require('node:fs')
 const path=require('node:path')
 const readline=require('node:readline')
@@ -40,8 +40,8 @@ async function run(){
       }
       const {hits,lines}=options.repair?{hits:[],lines:[]}:privacyReport(preview,options)
       previous=hits
-      send({state:'ready',items:preview.items.map(({kind,p,dest,keys},id)=>({id,p,category:groups[kind]||kind,
-        detail:kind==='Cowork repair (admin)'?'Back up and remove orphan registration. Restart required':kind==='Code profile'?'Remove global data including saved history and tools':kind==='Local Storage'?'Remove entire database after backup to '+dest:kind==='leveldb'?keyAction(keys):dest?'Backup before uninstall to '+dest:kind==='MSIX'?'Uninstall current user package':'Remove '+kind})),
+      send({state:'ready',items:preview.items.map(({kind,p,dest,keys,snapshot},id)=>({id,p,category:groups[kind]||kind,
+        detail:kind===scratchKind?scratchDetail(snapshot):kind==='Cowork repair (admin)'?'Back up and remove orphan registration. Restart required':kind==='Code profile'?'Remove global data including saved history and tools':kind==='Local Storage'?'Remove entire database after backup to '+dest:kind==='leveldb'?keyAction(keys):dest?'Backup before uninstall to '+dest:kind==='MSIX'?'Uninstall current user package':'Remove '+kind})),
         hits,privacy:lines,warnings:[...preview.warnings,...log],running:preview.running,blockers:preview.blockers.map(processLabel)})
       log.length=0
     }else{
